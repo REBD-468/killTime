@@ -1,0 +1,481 @@
+"""Main application window and desktop game controller."""
+
+from collections.abc import Callable, Mapping
+from typing import Protocol
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QKeyEvent
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QStackedLayout,
+    QVBoxLayout,
+    QWidget,
+)
+
+from minesweeper.audio import QtSoundPlayer, SoundPlayer
+from minesweeper.core import (
+    BEGINNER,
+    EXPERT,
+    INTERMEDIATE,
+    Action,
+    ActionType,
+    CellState,
+    Difficulty,
+    GameStatus,
+    MinesweeperGame,
+    Position,
+)
+from minesweeper.persistence import AppRepository, AppSettings, JsonAppRepository
+from minesweeper.ui.board_widget import BoardWidget
+from minesweeper.ui.custom_difficulty_dialog import CustomDifficultyDialog
+from minesweeper.ui.themes import get_theme
+
+GameFactory = Callable[[Difficulty], MinesweeperGame]
+DialogFactory = Callable[[Difficulty, QWidget], CustomDifficultyDialog]
+
+
+class NotificationSink(Protocol):
+    """Non-blocking result and record presentation boundary."""
+
+    def show_result(self, parent: QWidget, title: str, message: str) -> None: ...
+
+    def show_records(self, parent: QWidget, records: Mapping[str, int]) -> None: ...
+
+
+class QtNotificationSink:
+    """Display application information without blocking the event loop."""
+
+    def show_result(self, parent: QWidget, title: str, message: str) -> None:
+        box = QMessageBox(QMessageBox.Icon.Information, title, message, parent=parent)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
+
+    def show_records(self, parent: QWidget, records: Mapping[str, int]) -> None:
+        lines = []
+        for label, key in (("初级", "beginner"), ("中级", "intermediate"), ("高级", "expert")):
+            seconds = records.get(key)
+            lines.append(f"{label}:{'暂无' if seconds is None else f'{seconds} 秒'}")
+        self.show_result(parent, "最佳成绩", "\n".join(lines))
+
+
+class MainWindow(QMainWindow):
+    """Classic Minesweeper window backed by the pure rule engine."""
+
+    def __init__(
+        self,
+        difficulty: Difficulty | None = None,
+        *,
+        game_factory: GameFactory | None = None,
+        repository: AppRepository | None = None,
+        sound_player: SoundPlayer | None = None,
+        notifier: NotificationSink | None = None,
+        dialog_factory: DialogFactory | None = None,
+    ) -> None:
+        super().__init__()
+        self.setObjectName("mainWindow")
+        self.setWindowTitle("经典扫雷")
+        self._repository = repository or JsonAppRepository()
+        stored = self._repository.load().settings
+        self._difficulty = difficulty or stored.difficulty
+        self._theme = get_theme(stored.theme)
+        self._sound_enabled = stored.sound_enabled
+        self._game_factory = game_factory or MinesweeperGame
+        self._sound_player = sound_player or QtSoundPlayer(self)
+        self._notifier = notifier or QtNotificationSink()
+        self._dialog_factory = dialog_factory or CustomDifficultyDialog
+        self._game = self._game_factory(self._difficulty)
+        self._exploded: Position | None = None
+        self._elapsed_seconds = 0
+        self._paused = False
+        self._terminal_handled = False
+        self._animation_step = 0
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self._tick_timer)
+        self._animation_timer = QTimer(self)
+        self._animation_timer.setInterval(140)
+        self._animation_timer.timeout.connect(self._advance_win_animation)
+
+        self._mine_counter = self._create_counter("mineCounter")
+        self._time_counter = self._create_counter("timeCounter")
+        self._reset_button = QPushButton("🙂")
+        self._reset_button.setObjectName("resetButton")
+        self._reset_button.setFixedSize(40, 36)
+        self._reset_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._reset_button.clicked.connect(self.reset_game)
+
+        self._status_panel = self._create_status_panel()
+        self._board = self._create_board(self._difficulty)
+        self._pause_label = QLabel("已暂停\n按 P 继续")
+        self._pause_label.setObjectName("pauseOverlay")
+        self._pause_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._board_container = QWidget()
+        self._board_stack = QStackedLayout(self._board_container)
+        self._board_stack.setContentsMargins(0, 0, 0, 0)
+        self._board_stack.addWidget(self._board)
+        self._board_stack.addWidget(self._pause_label)
+        self._board_stack.setCurrentWidget(self._board)
+
+        self._central = QWidget()
+        self._central.setObjectName("gamePanel")
+        root_layout = QVBoxLayout(self._central)
+        root_layout.setContentsMargins(8, 8, 8, 8)
+        root_layout.setSpacing(7)
+        root_layout.addWidget(self._status_panel)
+        root_layout.addWidget(self._board_container, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.setCentralWidget(self._central)
+
+        self._difficulty_actions: dict[str, QAction] = {}
+        self._theme_actions: dict[str, QAction] = {}
+        self._create_menu()
+        self._apply_theme()
+        self._sync_view()
+        self._fit_to_contents()
+
+    @property
+    def game(self) -> MinesweeperGame:
+        return self._game
+
+    @property
+    def board(self) -> BoardWidget:
+        return self._board
+
+    @property
+    def difficulty(self) -> Difficulty:
+        return self._difficulty
+
+    @property
+    def elapsed_seconds(self) -> int:
+        return self._elapsed_seconds
+
+    @property
+    def timer_active(self) -> bool:
+        return self._timer.isActive()
+
+    @property
+    def mine_counter_text(self) -> str:
+        return self._mine_counter.text()
+
+    @property
+    def time_counter_text(self) -> str:
+        return self._time_counter.text()
+
+    @property
+    def face_text(self) -> str:
+        return self._reset_button.text()
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    @property
+    def theme_name(self) -> str:
+        return self._theme.name
+
+    @property
+    def sound_enabled(self) -> bool:
+        return self._sound_enabled
+
+    @property
+    def animation_active(self) -> bool:
+        return self._animation_timer.isActive()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_F2:
+            self.reset_game()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_P:
+            self.toggle_pause()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def reset_game(self) -> None:
+        """Start a fresh game at the current difficulty."""
+        self._timer.stop()
+        self._stop_animation()
+        self._elapsed_seconds = 0
+        self._exploded = None
+        self._paused = False
+        self._terminal_handled = False
+        self._game = self._game_factory(self._difficulty)
+        self._board_stack.setCurrentWidget(self._board)
+        self._sync_view()
+
+    def select_difficulty(self, difficulty: Difficulty) -> None:
+        """Switch difficulty, rebuild the board, and persist the selection."""
+        self._difficulty = difficulty
+        self._timer.stop()
+        self._stop_animation()
+        self._elapsed_seconds = 0
+        self._exploded = None
+        self._paused = False
+        self._terminal_handled = False
+        self._game = self._game_factory(difficulty)
+
+        old_board = self._board
+        self._board = self._create_board(difficulty)
+        self._board_stack.replaceWidget(old_board, self._board)
+        self._board_stack.setCurrentWidget(self._board)
+        old_board.deleteLater()
+
+        for action in self._difficulty_actions.values():
+            action.setChecked(action.data() == difficulty.name)
+        self._save_settings()
+        self._sync_view()
+        self._fit_to_contents()
+
+    def choose_custom_difficulty(self) -> None:
+        dialog = self._dialog_factory(self._difficulty, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.select_difficulty(dialog.difficulty)
+
+    def toggle_pause(self) -> None:
+        if self._game.status is not GameStatus.ACTIVE:
+            return
+        self._paused = not self._paused
+        if self._paused:
+            self._timer.stop()
+            self._board_stack.setCurrentWidget(self._pause_label)
+        else:
+            self._board_stack.setCurrentWidget(self._board)
+            if self._elapsed_seconds < 999:
+                self._timer.start()
+        self._sync_pause_action()
+
+    def select_theme(self, name: str) -> None:
+        self._theme = get_theme(name)
+        self._apply_theme()
+        self._save_settings()
+
+    def set_sound_enabled(self, enabled: bool) -> None:
+        self._sound_enabled = enabled
+        self._sound_action.setChecked(enabled)
+        self._save_settings()
+
+    def show_best_times(self) -> None:
+        self._notifier.show_records(self, self._repository.all_best_times())
+
+    def _create_board(self, difficulty: Difficulty) -> BoardWidget:
+        board = BoardWidget(difficulty.rows, difficulty.columns, theme=self._theme)
+        board.reveal_requested.connect(self._reveal)
+        board.flag_requested.connect(self._toggle_flag)
+        board.chord_requested.connect(self._chord)
+        return board
+
+    def _create_counter(self, object_name: str) -> QLabel:
+        label = QLabel("000")
+        label.setObjectName(object_name)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setFixedSize(72, 36)
+        return label
+
+    def _create_status_panel(self) -> QFrame:
+        panel = QFrame()
+        panel.setObjectName("statusPanel")
+        panel.setFrameStyle(QFrame.Shape.Panel | QFrame.Shadow.Sunken)
+        layout = QHBoxLayout(panel)
+        layout.setContentsMargins(7, 5, 7, 5)
+        layout.addWidget(self._mine_counter)
+        layout.addStretch()
+        layout.addWidget(self._reset_button)
+        layout.addStretch()
+        layout.addWidget(self._time_counter)
+        return panel
+
+    def _create_menu(self) -> None:
+        game_menu = self.menuBar().addMenu("游戏(&G)")
+        game_menu.addAction("重新开始(&R)\tF2", self.reset_game)
+        self._pause_action = game_menu.addAction("暂停(&P)\tP", self.toggle_pause)
+        self._pause_action.setEnabled(False)
+        game_menu.addSeparator()
+
+        action_group = QActionGroup(self)
+        action_group.setExclusive(True)
+        for label, difficulty in (
+            ("初级 (&B)", BEGINNER),
+            ("中级 (&I)", INTERMEDIATE),
+            ("高级 (&E)", EXPERT),
+        ):
+            action = game_menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(difficulty.name)
+            action.setChecked(difficulty.name == self._difficulty.name)
+            action.triggered.connect(
+                lambda checked=False, selected=difficulty: self.select_difficulty(selected)
+            )
+            action_group.addAction(action)
+            self._difficulty_actions[difficulty.name] = action
+        custom_action = game_menu.addAction("自定义(&C)…", self.choose_custom_difficulty)
+        custom_action.setCheckable(True)
+        custom_action.setData("custom")
+        custom_action.setChecked(self._difficulty.name == "custom")
+        action_group.addAction(custom_action)
+        self._difficulty_actions["custom"] = custom_action
+        game_menu.addSeparator()
+        game_menu.addAction("最佳成绩(&T)…", self.show_best_times)
+
+        settings_menu = self.menuBar().addMenu("设置(&S)")
+        theme_group = QActionGroup(self)
+        theme_group.setExclusive(True)
+        for label, name in (("经典主题", "classic"), ("深色主题", "dark")):
+            action = settings_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(name == self._theme.name)
+            action.triggered.connect(
+                lambda checked=False, selected=name: self.select_theme(selected)
+            )
+            theme_group.addAction(action)
+            self._theme_actions[name] = action
+        settings_menu.addSeparator()
+        self._sound_action = settings_menu.addAction("启用音效")
+        self._sound_action.setCheckable(True)
+        self._sound_action.setChecked(self._sound_enabled)
+        self._sound_action.toggled.connect(self.set_sound_enabled)
+
+    def _reveal(self, position: Position) -> None:
+        if self._paused:
+            return
+        was_ready = self._game.status is GameStatus.READY
+        result = self._game.apply_action(Action(ActionType.REVEAL, position))
+        if result.accepted and was_ready and result.status_after is GameStatus.ACTIVE:
+            self._timer.start()
+        self._handle_result(result.accepted, result.exploded, "reveal")
+
+    def _toggle_flag(self, position: Position) -> None:
+        if self._paused:
+            return
+        state = self._game.public_state().cell_at(position).state
+        action_type = ActionType.UNFLAG if state is CellState.FLAGGED else ActionType.FLAG
+        result = self._game.apply_action(Action(action_type, position))
+        self._handle_result(result.accepted, result.exploded, "flag")
+
+    def _chord(self, position: Position) -> None:
+        if self._paused:
+            return
+        result = self._game.apply_action(Action(ActionType.CHORD, position))
+        self._handle_result(result.accepted, result.exploded, "reveal")
+
+    def _handle_result(self, accepted: bool, exploded: Position | None, sound: str) -> None:
+        if not accepted:
+            return
+        if exploded is not None:
+            self._exploded = exploded
+        terminal = self._game.status in {GameStatus.WON, GameStatus.LOST}
+        if terminal:
+            self._timer.stop()
+            self._paused = False
+            self._board_stack.setCurrentWidget(self._board)
+        self._sync_view()
+        self._play_sound(sound)
+        if terminal and not self._terminal_handled:
+            self._terminal_handled = True
+            self._handle_terminal_state()
+
+    def _handle_terminal_state(self) -> None:
+        if self._game.status is GameStatus.WON:
+            is_record = self._repository.record_best_time(self._difficulty, self._elapsed_seconds)
+            self._play_sound("win")
+            self._start_win_animation()
+            message = f"完成用时:{self._elapsed_seconds} 秒"
+            if is_record:
+                message += "\n刷新了最佳成绩!"
+            self._notifier.show_result(self, "胜利", message)
+        else:
+            self._play_sound("loss")
+            self._notifier.show_result(self, "游戏结束", "很遗憾,你踩到地雷了。")
+
+    def _sync_view(self) -> None:
+        state = self._game.public_state()
+        self._board.render_state(state, exploded=self._exploded)
+        self._mine_counter.setText(self._format_counter(state.remaining_mines, allow_negative=True))
+        self._time_counter.setText(self._format_counter(self._elapsed_seconds))
+        self._reset_button.setText(
+            {GameStatus.WON: "😎", GameStatus.LOST: "😵"}.get(state.status, "🙂")
+        )
+        self._sync_pause_action()
+
+    def _sync_pause_action(self) -> None:
+        self._pause_action.setEnabled(self._game.status is GameStatus.ACTIVE)
+        self._pause_action.setText("继续(&P)\tP" if self._paused else "暂停(&P)\tP")
+
+    def _tick_timer(self) -> None:
+        if self._paused or self._game.status is not GameStatus.ACTIVE:
+            return
+        self._elapsed_seconds = min(999, self._elapsed_seconds + 1)
+        self._time_counter.setText(self._format_counter(self._elapsed_seconds))
+        if self._elapsed_seconds == 999:
+            self._timer.stop()
+
+    def _apply_theme(self) -> None:
+        theme = self._theme
+        self._central.setStyleSheet(
+            f"#gamePanel {{ background: {theme.panel}; color: {theme.text}; }}"
+            f"#pauseOverlay {{ background: {theme.revealed}; color: {theme.text}; "
+            "font: bold 24px 'Microsoft YaHei'; }}"
+        )
+        counter_style = (
+            f"background: {theme.counter_background}; color: {theme.counter_text}; "
+            f"border: 2px inset {theme.light_border}; font: bold 25px 'Consolas';"
+        )
+        self._mine_counter.setStyleSheet(counter_style)
+        self._time_counter.setStyleSheet(counter_style)
+        self._reset_button.setStyleSheet(
+            f"font-size: 21px; background: {theme.raised}; color: {theme.text};"
+        )
+        self._pause_label.setStyleSheet(
+            f"background: {theme.revealed}; color: {theme.text}; font: bold 24px 'Microsoft YaHei';"
+        )
+        self._board.set_theme(theme)
+        for name, action in self._theme_actions.items():
+            action.setChecked(name == theme.name)
+
+    def _save_settings(self) -> None:
+        self._repository.save_settings(
+            AppSettings(self._difficulty, self._theme.name, self._sound_enabled)
+        )
+
+    def _play_sound(self, event: str) -> None:
+        if self._sound_enabled:
+            self._sound_player.play(event)
+
+    def _start_win_animation(self) -> None:
+        self._animation_step = 0
+        self._animation_timer.start()
+
+    def _advance_win_animation(self) -> None:
+        self._animation_step += 1
+        highlighted = self._animation_step % 2 == 1
+        color = self._theme.accent if highlighted else self._theme.raised
+        self._reset_button.setStyleSheet(
+            f"font-size: 21px; background: {color}; color: {self._theme.text};"
+        )
+        if self._animation_step >= 6:
+            self._stop_animation()
+
+    def _stop_animation(self) -> None:
+        self._animation_timer.stop()
+        if hasattr(self, "_reset_button"):
+            self._reset_button.setStyleSheet(
+                f"font-size: 21px; background: {self._theme.raised}; color: {self._theme.text};"
+            )
+
+    @staticmethod
+    def _format_counter(value: int, *, allow_negative: bool = False) -> str:
+        if allow_negative and value < 0:
+            return f"-{min(99, abs(value)):02d}"
+        return f"{min(999, max(0, value)):03d}"
+
+    def _fit_to_contents(self) -> None:
+        self._board_container.setFixedSize(self._board.size())
+        self._central.adjustSize()
+        self.adjustSize()
+        self.setFixedSize(self.sizeHint())

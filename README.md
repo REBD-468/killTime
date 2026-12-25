@@ -1,0 +1,73 @@
+# Windows 经典扫雷
+
+使用 Python 3.12 和 PySide6 开发的 Windows 经典扫雷项目。目前已完成稳定单机版，支持经典与自定义难度、计时、插旗、快速展开、暂停、深色主题、音效、最佳成绩、胜负提示和高 DPI；后续将继续加入 AI 玩家和人机对战。
+
+## M3 游戏体验
+
+- 自定义 9～24 行、9～30 列、10～668 雷，雷数同时受棋盘容量限制；
+- 按 `P` 暂停/继续，暂停时计时停止且棋盘内容隐藏；
+- 经典和深色主题、音效开关、最近难度均会自动保存；
+- 初级、中级、高级和不同规格的自定义棋盘分别保存最佳成绩；
+- 胜负提示与短暂胜利动画；
+- 支持 Windows 100%、125%、150%、200% 常见显示缩放。
+
+默认用户数据位于 `%LOCALAPPDATA%\ClassicMinesweeper\settings.json`。设置使用版本化 JSON 和原子替换写入；文件损坏或包含非法值时自动恢复安全默认值。
+
+## M4 C/S 多人竞技平台（Phase 1：服务器后端）
+
+局域网权威服务器：多名玩家使用同种子、同安全起点的独立棋盘竞速，服务器掌握真相并计算进度、完成时间与排名，客户端只提交动作，无法伪造成绩或棋盘。
+
+启动服务器（局域网演示可用 `--host 0.0.0.0`）：
+
+```bash
+python -m pip install -e ".[server]"
+python -m minesweeper.server.run --host 127.0.0.1 --port 8765
+# 或安装后的命令：
+minesweeper-server --host 127.0.0.1 --port 8765
+```
+
+主要接口：`POST /api/register`、`/api/login`、`/api/matches`（建赛）、`/api/matches/{id}/join|start|reset|actions`、`GET /api/matches/{id}/board`，以及实时广播权威排名的 `ws://.../ws/matches/{id}?token=...`。
+
+服务器启动后，用浏览器打开 `http://<地址>:<端口>/` 即可进入 **Web 管理与观赛台**：登录、创建比赛、开始/重置，并通过 WebSocket 实时查看各玩家进度与排名。
+
+**PySide6 在线客户端**（登录、加入房间、在线棋盘、实时排名）：
+
+```bash
+python -m minesweeper.client.run --server http://127.0.0.1:8765
+# 或安装后的命令：
+minesweeper-online --server http://127.0.0.1:8765
+```
+
+M4 已全部完成：服务器权威后端（Phase 1）、Web 管理台（Phase 2）、PySide6 在线客户端（Phase 3）。
+
+## 环境
+
+```bash
+conda activate minesweeper
+python -m pip install -e .
+```
+
+## 启动
+
+```bash
+python -m minesweeper
+```
+
+也可以使用安装后的命令：
+
+```bash
+minesweeper
+```
+
+## 开发检查
+
+```bash
+python -m pytest
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy src
+```
+
+详细测试命令和人工验证步骤见 [TESTING.md](TESTING.md)。
+
+项目进度见 [DEVELOPMENT_TODOS.md](DEVELOPMENT_TODOS.md)，执行记录见 [EXECUTION_LOG.md](EXECUTION_LOG.md)，开发规则见 [PROJECT_RULES.md](PROJECT_RULES.md)。

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>扫雷竞技 · 管理与观赛台</title>
+<style>
+  :root {
+    --bg: #14171c;
+    --panel: #1d222b;
+    --panel-2: #232a35;
+    --ink: #e8edf4;
+    --muted: #8b97a8;
+    --line: #333c49;
+    --accent: #3dd7c6;
+    --danger: #ff5a5f;
+    --ok: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+  }
+  header {
+    padding: 16px 24px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: 1px; }
+  header .tag { color: var(--accent); font-size: 12px; }
+  main { display: grid; grid-template-columns: 320px 1fr; gap: 20px; padding: 20px 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 12px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input {
+    width: 100%; padding: 8px 10px; background: var(--panel-2); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 6px; font-size: 13px;
+  }
+  .row { display: flex; gap: 8px; }
+  .row > div { flex: 1; }
+  button {
+    margin-top: 12px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--ink); cursor: pointer; font-size: 13px;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #07201d; border-color: var(--accent); font-weight: 600; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .matches { list-style: none; margin: 0; padding: 0; }
+  .matches li {
+    padding: 10px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .matches li:hover { border-color: var(--accent); }
+  .matches li.active { border-color: var(--accent); background: var(--panel-2); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.running { color: var(--ok); border-color: var(--ok); }
+  .pill.finished { color: var(--accent); border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; }
+  .bar { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .status { color: var(--muted); font-size: 12px; margin-top: 10px; min-height: 16px; }
+  .status.err { color: var(--danger); }
+  .muted { color: var(--muted); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>扫雷竞技</h1>
+  <span class="tag">管理与观赛台 · 服务器权威</span>
+  <span id="who" class="muted" style="margin-left:auto"></span>
+</header>
+<main>
+  <section class="panel" id="authPanel">
+    <h2>账号</h2>
+    <label>用户名</label>
+    <input id="username" autocomplete="username" />
+    <label>密码</label>
+    <input id="password" type="password" autocomplete="current-password" />
+    <div class="row">
+      <div><button id="registerBtn">注册</button></div>
+      <div><button id="loginBtn" class="primary">登录</button></div>
+    </div>
+
+    <div id="createBox" class="hidden">
+      <h2 style="margin-top:20px">新建比赛</h2>
+      <div class="row">
+        <div><label>行</label><input id="rows" type="number" value="9" min="1" max="40" /></div>
+        <div><label>列</label><input id="columns" type="number" value="9" min="1" max="60" /></div>
+        <div><label>雷</label><input id="mines" type="number" value="10" min="1" /></div>
+      </div>
+      <button id="createBtn" class="primary">创建比赛</button>
+      <button id="refreshBtn">刷新列表</button>
+    </div>
+    <div id="authStatus" class="status"></div>
+  </section>
+
+  <section class="panel">
+    <h2>比赛列表</h2>
+    <ul id="matches" class="matches"><li class="muted">登录后查看比赛</li></ul>
+
+    <div id="detail" class="hidden">
+      <h2 style="margin-top:20px">实时排名 <span id="detailId" class="muted"></span></h2>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span id="detailStatus" class="pill"></span>
+        <span id="detailMeta" class="muted"></span>
+        <button id="startBtn" class="primary" style="margin-left:auto">开始</button>
+        <button id="resetBtn" class="danger">重置</button>
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>玩家</th><th>状态</th><th>进度</th><th>用时</th></tr></thead>
+        <tbody id="rankBody"></tbody>
+      </table>
+      <div id="liveStatus" class="status"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const state = { token: null, username: null, matchId: null, ws: null };
+
+const $ = (id) => document.getElementById(id);
+function authHeaders() { return { "Authorization": "Bearer " + state.token, "Content-Type": "application/json" }; }
+function setAuthStatus(msg, err) { const el = $("authStatus"); el.textContent = msg || ""; el.className = "status" + (err ? " err" : ""); }
+function setLiveStatus(msg, err) { const el = $("liveStatus"); el.textContent = msg || ""; el.className = "status" + (err ? " err" : ""); }
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { data = { detail: text }; }
+  if (!res.ok) throw new Error((data && data.detail) || ("HTTP " + res.status));
+  return data;
+}
+
+$("registerBtn").onclick = async () => {
+  try {
+    await api("/api/register", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
+    setAuthStatus("注册成功，请登录");
+  } catch (e) { setAuthStatus(e.message, true); }
+};
+
+$("loginBtn").onclick = async () => {
+  try {
+    const data = await api("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
+    state.token = data.token; state.username = data.username;
+    $("who").textContent = "已登录 " + data.username;
+    $("createBox").classList.remove("hidden");
+    setAuthStatus("登录成功");
+    await refreshMatches();
+  } catch (e) { setAuthStatus(e.message, true); }
+};
+
+$("createBtn").onclick = async () => {
+  try {
+    await api("/api/matches", { method: "POST", headers: authHeaders(),
+      body: JSON.stringify({ rows: +$("rows").value, columns: +$("columns").value, mines: +$("mines").value }) });
+    setAuthStatus("比赛已创建");
+    await refreshMatches();
+  } catch (e) { setAuthStatus(e.message, true); }
+};
+
+$("refreshBtn").onclick = refreshMatches;
+
+async function refreshMatches() {
+  try {
+    const list = await api("/api/matches", { headers: authHeaders() });
+    const ul = $("matches");
+    ul.innerHTML = "";
+    if (!list.length) { ul.innerHTML = '<li class="muted">暂无比赛</li>'; return; }
+    for (const m of list) {
+      const li = document.createElement("li");
+      if (m.match_id === state.matchId) li.className = "active";
+      li.innerHTML = `<span>${m.match_id} · ${m.rows}×${m.columns} / ${m.mines}雷 · ${m.player_count}人</span>`
+        + `<span class="pill ${m.status}">${m.status}</span>`;
+      li.onclick = () => selectMatch(m.match_id);
+      ul.appendChild(li);
+    }
+  } catch (e) { setAuthStatus(e.message, true); }
+}
+
+function selectMatch(id) {
+  state.matchId = id;
+  $("detail").classList.remove("hidden");
+  $("detailId").textContent = "#" + id;
+  refreshMatches();
+  openSocket(id);
+}
+
+$("startBtn").onclick = async () => {
+  try { await api(`/api/matches/${state.matchId}/start`, { method: "POST", headers: authHeaders() }); }
+  catch (e) { setLiveStatus(e.message, true); }
+};
+$("resetBtn").onclick = async () => {
+  try { await api(`/api/matches/${state.matchId}/reset`, { method: "POST", headers: authHeaders() }); }
+  catch (e) { setLiveStatus(e.message, true); }
+};
+
+function openSocket(id) {
+  if (state.ws) { state.ws.close(); state.ws = null; }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/matches/${id}?token=${encodeURIComponent(state.token)}`);
+  state.ws = ws;
+  ws.onmessage = (ev) => renderSnapshot(JSON.parse(ev.data));
+  ws.onclose = () => setLiveStatus("连接已关闭");
+  ws.onerror = () => setLiveStatus("连接错误", true);
+  setLiveStatus("正在连接实时排名…");
+}
+
+function renderSnapshot(snap) {
+  if (snap.match_id !== state.matchId) return;
+  const pill = $("detailStatus");
+  pill.textContent = snap.status; pill.className = "pill " + snap.status;
+  $("detailMeta").textContent = `${snap.rows}×${snap.columns} / ${snap.mines}雷 · 种子 ${snap.seed} · ${snap.player_count}人`;
+  const body = $("rankBody");
+  body.innerHTML = "";
+  for (const e of snap.ranking) {
+    const tr = document.createElement("tr");
+    const pct = Math.round(e.progress * 100);
+    const elapsed = e.elapsed == null ? "—" : e.elapsed.toFixed(1) + "s";
+    tr.innerHTML = `<td>${e.rank}</td><td>${e.username}</td><td>${e.status}</td>`
+      + `<td><div class="bar"><i style="width:${pct}%"></i></div><span class="muted">${pct}%</span></td>`
+      + `<td>${elapsed}</td>`;
+    body.appendChild(tr);
+  }
+  setLiveStatus("已更新 " + new Date().toLocaleTimeString());
+}
+</script>
+</body>
+</html>
