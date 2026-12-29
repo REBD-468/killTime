@@ -21,11 +21,14 @@ class BoardWidget(QWidget):
     CELL_SIZE = 28
     HIGHLIGHT_COLOR = "#ff8c00"
 
-    def __init__(self, rows: int, columns: int, *, theme: Theme = CLASSIC) -> None:
+    def __init__(
+        self, rows: int, columns: int, *, theme: Theme = CLASSIC, cell_size: int = CELL_SIZE
+    ) -> None:
         super().__init__()
         self.setObjectName("board")
         self._rows = rows
         self._columns = columns
+        self._cell_size = cell_size
         self._theme = theme
         self._last_state: PublicGameState | None = None
         self._last_exploded: Position | None = None
@@ -40,16 +43,16 @@ class BoardWidget(QWidget):
         for row in range(rows):
             for column in range(columns):
                 position = Position(row, column)
-                button = CellButton(position, cell_size=self.CELL_SIZE)
+                button = CellButton(position, cell_size=cell_size)
                 button.reveal_requested.connect(self.reveal_requested.emit)
-                button.flag_requested.connect(self.flag_requested.emit)
+                button.flag_requested.connect(self._handle_right_click)
                 button.chord_requested.connect(self.chord_requested.emit)
                 self._buttons[position] = button
                 layout.addWidget(button, row, column)
 
         self.setFixedSize(
-            columns * self.CELL_SIZE + 8,
-            rows * self.CELL_SIZE + 8,
+            columns * cell_size + 8,
+            rows * cell_size + 8,
         )
 
     @property
@@ -59,6 +62,10 @@ class BoardWidget(QWidget):
     @property
     def columns(self) -> int:
         return self._columns
+
+    @property
+    def cell_size(self) -> int:
+        return self._cell_size
 
     def button_at(self, position: Position) -> CellButton:
         """Return the visual button for a board position."""
@@ -98,6 +105,13 @@ class BoardWidget(QWidget):
                 self._render_cell(cell, state.status, exploded)
                 self._buttons[cell.position].setEnabled(not finished)
 
+    def _handle_right_click(self, position: Position) -> None:
+        """Open the neighbors of a revealed number; otherwise toggle a flag."""
+        if self._last_state is not None and self._last_state.cell_at(position).adjacent_mines:
+            self.chord_requested.emit(position)
+        else:
+            self.flag_requested.emit(position)
+
     def _render_cell(
         self,
         cell: PublicCell,
@@ -133,14 +147,19 @@ class BoardWidget(QWidget):
         button.setProperty("cellState", visual_state)
         style = self._style_for(visual_state, color)
         if cell.position == self._highlighted:
-            style += f"QPushButton {{ border: 3px solid {self.HIGHLIGHT_COLOR}; }}"
+            style += f"QPushButton {{ border: {self._scaled(3)}px solid {self.HIGHLIGHT_COLOR}; }}"
         # Re-parsing a style sheet is slow, so untouched cells keep theirs.
         if self._styles.get(cell.position) != style:
             self._styles[cell.position] = style
             button.setStyleSheet(style)
 
+    def _scaled(self, pixels: int) -> int:
+        """Convert a length designed for the standard cell size."""
+        return max(1, round(pixels * self._cell_size / self.CELL_SIZE))
+
     def _style_for(self, visual_state: str, color: str) -> str:
-        common = f"font: bold 16px 'Consolas'; color: {color}; padding: 0;"
+        edge = self._scaled(3)
+        common = f"font: bold {self._scaled(16)}px 'Consolas'; color: {color}; padding: 0;"
         if visual_state in {"revealed", "mine", "wrong-flag", "exploded"}:
             background = {
                 "revealed": self._theme.revealed,
@@ -154,9 +173,9 @@ class BoardWidget(QWidget):
             )
         return (
             f"QPushButton {{ {common} background: {self._theme.raised}; "
-            f"border-top: 3px solid {self._theme.light_border}; "
-            f"border-left: 3px solid {self._theme.light_border}; "
-            f"border-right: 3px solid {self._theme.dark_border}; "
-            f"border-bottom: 3px solid {self._theme.dark_border}; }}"
+            f"border-top: {edge}px solid {self._theme.light_border}; "
+            f"border-left: {edge}px solid {self._theme.light_border}; "
+            f"border-right: {edge}px solid {self._theme.dark_border}; "
+            f"border-bottom: {edge}px solid {self._theme.dark_border}; }}"
             f"QPushButton:disabled {{ color: {self._theme.counter_text}; }}"
         )

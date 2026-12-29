@@ -6,6 +6,7 @@ from minesweeper.core import (
     BEGINNER,
     EXPERT,
     INTERMEDIATE,
+    CellState,
     Difficulty,
     GameStatus,
     MinesweeperGame,
@@ -137,3 +138,37 @@ def test_all_classic_difficulties_can_be_completed_through_ui(application) -> No
         assert window.game.status is GameStatus.WON
         assert window.face_text == "😎"
         window.close()
+
+
+def test_right_clicking_a_number_opens_neighbors_only_when_flags_match(application) -> None:
+    window = MainWindow(
+        Difficulty(9, 9, 10), game_factory=lambda level: MinesweeperGame(level, seed=1)
+    )
+    window.set_sound_enabled(False)
+    window._reveal(Position(4, 4))
+    game = window.game
+
+    def neighbors(position: Position) -> list[Position]:
+        return list(game._neighbors(position))
+
+    def hidden(positions: list[Position]) -> list[Position]:
+        state = game.public_state()
+        return [p for p in positions if state.cell_at(p).state is CellState.HIDDEN]
+
+    number, mines = next(
+        (cell.position, [p for p in around if p in game._mine_positions])
+        for row in game.public_state().cells
+        for cell in row
+        if cell.adjacent_mines
+        and (around := neighbors(cell.position))
+        and len(hidden(around)) > cell.adjacent_mines
+    )
+    before = game.public_state()
+    QTest.mouseClick(window.board.button_at(number), Qt.MouseButton.RightButton)
+    assert game.public_state() == before
+
+    for mine in mines:
+        QTest.mouseClick(window.board.button_at(mine), Qt.MouseButton.RightButton)
+    QTest.mouseClick(window.board.button_at(number), Qt.MouseButton.RightButton)
+    assert hidden(neighbors(number)) == []
+    assert game.status is not GameStatus.LOST

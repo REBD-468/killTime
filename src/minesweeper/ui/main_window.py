@@ -51,6 +51,7 @@ from minesweeper.ui.agent_controller import (
     ThreadedExecutor,
 )
 from minesweeper.ui.agent_panel import AgentPanel
+from minesweeper.ui.battle_window import BattleWindow
 from minesweeper.ui.board_widget import BoardWidget
 from minesweeper.ui.custom_difficulty_dialog import CustomDifficultyDialog
 from minesweeper.ui.themes import get_theme
@@ -121,6 +122,7 @@ class MainWindow(QMainWindow):
         self._watching_agent = False
         self._agent_factory: AgentFactory = agent_factory or LogicAgent
         self._think_seconds = 1.0
+        self._battle_window: BattleWindow | None = None
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -247,6 +249,8 @@ class MainWindow(QMainWindow):
         return self._agent_panel
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._battle_window is not None:
+            self._battle_window.close()
         self._agent_controller.stop()
         self._threaded_executor.wait(1000)
         super().closeEvent(event)
@@ -319,6 +323,28 @@ class MainWindow(QMainWindow):
         self._agent_factory = factory
         if self._watching_agent:
             self.reset_game()
+
+    @property
+    def battle_window(self) -> BattleWindow | None:
+        return self._battle_window
+
+    def open_battle(self) -> None:
+        """Show the battle window, pausing whatever is being played here."""
+        if self._watching_agent:
+            self._agent_controller.pause()
+        elif not self._paused:
+            self.toggle_pause()
+        if self._battle_window is None or not self._battle_window.isVisible():
+            if self._battle_window is not None:
+                self._battle_window.deleteLater()
+            self._battle_window = BattleWindow(
+                self._difficulty,
+                theme=self._theme,
+                think_seconds=self._think_seconds,
+                play_sound=self._play_sound,
+            )
+        self._battle_window.show()
+        self._battle_window.activateWindow()
 
     def set_think_seconds(self, seconds: float) -> None:
         """Limit how long the expert agent may think per move, from the next game on."""
@@ -421,6 +447,8 @@ class MainWindow(QMainWindow):
         game_menu.addAction("最佳成绩(&T)…", self.show_best_times)
 
         agent_menu = self.menuBar().addMenu("AI(&A)")
+        agent_menu.addAction("人机对战(&B)…", self.open_battle)
+        agent_menu.addSeparator()
         self._watch_action = agent_menu.addAction("观看 AI(&W)")
         self._watch_action.setCheckable(True)
         self._watch_action.toggled.connect(self.set_watching_agent)
@@ -646,6 +674,8 @@ class MainWindow(QMainWindow):
         )
         self._board.set_theme(theme)
         self._agent_panel.set_theme(theme)
+        if self._battle_window is not None:
+            self._battle_window.set_theme(theme)
         for name, action in self._theme_actions.items():
             action.setChecked(name == theme.name)
 

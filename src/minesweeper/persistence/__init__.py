@@ -1,5 +1,6 @@
 """Public persistence API for preferences and records."""
 
+from minesweeper.persistence.battle_log import BattleLogStore
 from minesweeper.persistence.models import (
     CLASSIC_THEME,
     DARK_THEME,
@@ -19,6 +20,7 @@ __all__ = [
     "AppData",
     "AppRepository",
     "AppSettings",
+    "BattleLogStore",
     "JsonAppRepository",
     "application_data_directory",
     "difficulty_key",

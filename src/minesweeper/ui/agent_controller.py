@@ -201,14 +201,14 @@ class AgentController(QObject):
         if self._turn_timer.isActive():
             self._turn_timer.start(interval_ms)
 
-    def start(self) -> None:
+    def start(self, delay_ms: int = 0) -> None:
         """Start a fresh run or resume a paused one. Ended runs need :meth:`reset` first."""
         if self._state not in {AgentRunState.IDLE, AgentRunState.PAUSED}:
             return
         self._prepare_agent()
         self._set_state(AgentRunState.RUNNING)
         if self._pending is None:
-            self._turn_timer.start(0)
+            self._turn_timer.start(delay_ms)
 
     def pause(self) -> None:
         if self._state is not AgentRunState.RUNNING:

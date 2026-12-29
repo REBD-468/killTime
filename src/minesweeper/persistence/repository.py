@@ -2,12 +2,12 @@
 
 import json
 import os
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, Protocol, cast
 
 from minesweeper.core import BEGINNER, EXPERT, INTERMEDIATE, Difficulty
+from minesweeper.persistence.atomic import write_json_atomically
 from minesweeper.persistence.models import (
     CLASSIC_THEME,
     VALID_THEMES,
@@ -163,24 +163,7 @@ class JsonAppRepository:
         return raw if isinstance(raw, bool) else True
 
     def _write(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = self._encode(self._data)
-        file_descriptor, temporary_name = tempfile.mkstemp(
-            dir=self.path.parent,
-            prefix=f".{self.path.name}.",
-            suffix=".tmp",
-        )
-        temporary_path = Path(temporary_name)
-        try:
-            with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary_path, self.path)
-        except BaseException:
-            temporary_path.unlink(missing_ok=True)
-            raise
+        write_json_atomically(self.path, self._encode(self._data))
 
     @staticmethod
     def _encode(data: AppData) -> dict[str, object]:

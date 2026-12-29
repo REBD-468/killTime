@@ -1,3 +1,6 @@
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
 from minesweeper.core import CellState, GameStatus, Position, PublicCell, PublicGameState
 from minesweeper.ui.board_widget import BoardWidget
 
@@ -80,3 +83,27 @@ def test_board_rejects_snapshot_with_different_dimensions(application) -> None:
         assert "dimensions" in str(error)
     else:
         raise AssertionError("dimension mismatch was not rejected")
+
+
+def test_right_click_chords_numbers_and_flags_other_cells(application) -> None:
+    board = BoardWidget(1, 4)
+    cells = (
+        (
+            PublicCell(Position(0, 0), CellState.HIDDEN, None),
+            PublicCell(Position(0, 1), CellState.FLAGGED, None),
+            PublicCell(Position(0, 2), CellState.REVEALED, 1),
+            PublicCell(Position(0, 3), CellState.HIDDEN, None),
+        ),
+    )
+    flags: list[Position] = []
+    chords: list[Position] = []
+    board.flag_requested.connect(flags.append)
+    board.chord_requested.connect(chords.append)
+    QTest.mouseClick(board.button_at(Position(0, 3)), Qt.MouseButton.RightButton)
+    board.render_state(make_state(cells))
+
+    for column in range(3):
+        QTest.mouseClick(board.button_at(Position(0, column)), Qt.MouseButton.RightButton)
+
+    assert flags == [Position(0, 3), Position(0, 0), Position(0, 1)]
+    assert chords == [Position(0, 2)]
