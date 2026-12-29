@@ -1,5 +1,15 @@
 # 扫雷项目开发约束
 
+## 多设备同步
+
+本项目在多台电脑上用 Claude Code 开发，仓库是唯一的同步渠道。
+
+- **会话开始：** SessionStart hook 自动执行 `git pull --ff-only`；失败时先处理，不要强推或丢弃改动。然后阅读 [docs/PROGRESS.md](docs/PROGRESS.md)，也可以运行 `/resume`。
+- **会话结束：** 运行 `/handoff`，更新进度、测试、提交并推送。做到一半也要提交（用 `wip:` 前缀），不要把改动只留在一台电脑上。
+- 各设备的 Python 环境不同（venv 或 conda），见 `docs/PROGRESS.md` 的“设备备注”。
+
+## 开发规则
+
 本项目的开发工作必须遵循以下规则：
 
 1. 开始工作前阅读 [PROJECT_RULES.md](PROJECT_RULES.md) 和 [DEVELOPMENT_TODOS.md](DEVELOPMENT_TODOS.md)。

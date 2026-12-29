@@ -457,3 +457,41 @@
 - **事实依据：** 局域网内每步往返约 1～5ms，基本无感；高延迟公网才明显。目标部署为局域网。
 - **用户决策：** 选择 **C 维持现状**，不修改联机响应模型。
 - **理由与影响：** 守住 2026-08-08 确认的“服务器权威、不信任客户端成绩/棋盘”原则；局域网场景无感知延迟。本条为决策记录，无代码改动。
+
+
+### 038：检查进度并实现 M5 AI 接口与运行环境（2026-12-25）
+
+- **进度检查：** M0～M4 已完成，按计划下一步为 M5。改动前基线：全量 pytest 112 passed。
+- **执行环境：** 源码复制到 Linux 工作区（Python 3.12，Qt offscreen）开发和测试，再写回本项目目录；未在 Windows 实机运行。
+- **新增文件：**
+  - `src/minesweeper/ai/`：`interface.py`（`GameInfo`、`VisibleCell`、`AgentDecision`、`CancellationToken`、`MinesweeperAgent`）、`random_agent.py`、`validation.py`，不依赖 Qt；
+  - `src/minesweeper/ui/agent_controller.py`：`QTimer` 驱动的运行控制器，以及主线程/工作线程两种决策执行器；
+  - `src/minesweeper/ui/agent_panel.py`：观看模式控制面板；
+  - `tests/ai/test_agents.py`、`tests/ui/test_agent_mode.py`。
+- **修改文件：** `src/minesweeper/ui/main_window.py` 增加“AI → 观看 AI”模式。
+- **关键决策：**
+  - 复用核心层已有的 `PublicGameState`、`PublicCell`、`Action`，不另建重复模型；`GameInfo` 不含种子，防止 AI 重建答案棋盘；
+  - 决策附带 `reason`，供 M6 显示推理原因；`action=None` 表示 AI 无法继续；
+  - 非法动作会被拒绝、写入日志并保留记录，连续 3 次则终止运行；
+  - 超时或暂停后，迟到的决策结果会被丢弃。主线程执行器无法强制中断，只能在返回后判定超时，耗时 AI 应使用工作线程执行器；
+  - 观看模式不记录最佳成绩、不弹结果框，并屏蔽玩家鼠标操作。
+- **顺带修复：** `#pauseOverlay` 样式末尾多出一个 `}`，导致 Qt 提示 `gamePanel` 样式表解析失败；修正后提示消失。
+
+### 039：M5 测试、门禁与文档同步（2026-12-25）
+
+- **失败记录：** 首次全量测试 1 failed / 156 passed。`test_speed_change_applies_to_the_waiting_turn` 以“等于 2”等待动作数，间隔为 0 时会越过该值；属测试写法问题，改为“不少于 2”后通过。
+- **完整门禁：** 全量 pytest 157 passed（新增 45 项）；核心覆盖率 98.83%；Ruff lint、Ruff format、mypy strict（36 个源文件）、`pip check` 均通过。
+- **渲染检查：** offscreen 截图确认初级棋盘在经典/深色主题下面板无裁切，退出观看模式后窗口恢复原尺寸。
+- **文档：** 更新 `DEVELOPMENT_TODOS.md`、`README.md`、`TESTING.md`，并更正 `TESTING.md` 中过时的测试数量。
+- **遗留：** Windows 实机外观与操作尚待按 `TESTING.md` 第 13 节人工确认；改动未提交 Git。下一步为 M6。
+
+### 040：支持 venv 与 Python 3.13，补充多设备同步（2026-12-29）
+
+- **背景：** 用户说明 `desktop-im0qv1d` 不使用 conda。该机安装的是 Python 3.13，而项目限定 `<3.13`，安装会被拒绝；该机上次 pytest 缓存中除 DPI 测试外的测试文件均加载失败，推测原因是项目未安装。
+- **Python 版本：** `requires-python` 放宽为 `>=3.12,<3.14`；`README.md`、`TESTING.md` 补充 venv 步骤并保留 conda 方式。Ruff 和 mypy 仍以 3.12 为目标，避免误用 3.13 专有语法。
+- **同步现状检查：** 项目只有普通 Git 远程仓库，没有会话同步机制，且 `.gitignore` 忽略了整个 `.claude/`。
+- **同步补充：** 参照用户的 lean-trainer 仓库，新增 `.claude/settings.json`（SessionStart 自动 `git pull --ff-only`）、`.claude/commands/resume.md`、`.claude/commands/handoff.md`、`docs/PROGRESS.md`；`.gitignore` 改为只放行共享设置和命令，`.claude/` 下其余内容仍忽略。
+- **规则变更：** `CLAUDE.md` 增加“多设备同步”一节，`PROJECT_RULES.md` 文档职责表增加 `docs/PROGRESS.md`。
+- **验证（Linux）：** 全新 3.13 venv 无需额外参数即可安装，157 passed，Ruff 与 mypy 通过；3.12 环境 157 passed；hook 命令在真实克隆中拉取成功，在无上游分支时正确给出失败提示；`git status` 确认共享文件可提交、`settings.local.json` 仍被忽略。
+- **遗留：** 未在 Windows 实机验证；改动未提交，需推送后其他电脑才能同步。
+- **更正：** `.claude/` 下的三个文件因远程工具禁止写入该目录，未能直接写入本机，已打包交给用户手动解压到项目根目录；放入并提交前，自动拉取和 `/resume`、`/handoff` 不可用。

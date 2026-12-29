@@ -1,6 +1,6 @@
 # Windows 经典扫雷
 
-使用 Python 3.12 和 PySide6 开发的 Windows 经典扫雷项目。目前已完成稳定单机版，支持经典与自定义难度、计时、插旗、快速展开、暂停、深色主题、音效、最佳成绩、胜负提示和高 DPI；后续将继续加入 AI 玩家和人机对战。
+使用 Python 3.12/3.13 和 PySide6 开发的 Windows 经典扫雷项目。目前已完成稳定单机版，支持经典与自定义难度、计时、插旗、快速展开、暂停、深色主题、音效、最佳成绩、胜负提示和高 DPI；并可观看 AI 自动游玩；后续将继续加入更强的 AI 和人机对战。
 
 ## M3 游戏体验
 
@@ -40,12 +40,39 @@ minesweeper-online --server http://127.0.0.1:8765
 
 M4 已全部完成：服务器权威后端（Phase 1）、Web 管理台（Phase 2）、PySide6 在线客户端（Phase 3）。
 
+## M5 观看 AI
+
+从“AI → 观看 AI”进入观看模式（会开始新的一局），棋盘下方出现控制面板：
+
+- 开始/暂停/继续、单步、停止，以及 0.5～20 步/秒的速度调节；
+- `P` 暂停或继续 AI，`F2` 重新开局；
+- 观看期间棋盘不响应鼠标，AI 的成绩不会计入最佳成绩。
+
+目前内置随机 AI。自定义 AI 实现 `minesweeper.ai.MinesweeperAgent` 即可，它只能收到棋盘尺寸、雷数和公开棋盘状态，不含种子和雷位。`choose_action` 耗时较长的 AI 应配合 `ThreadedExecutor` 使用，并在循环中检查 `token.cancelled`。
+
 ## 环境
+
+任选一种。
+
+venv（Python 3.12 或 3.13，PowerShell，无需激活）：
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+```
+
+之后把本文档命令里的 `python` 换成 `.\.venv\Scripts\python`；或先运行 `.\.venv\Scripts\Activate.ps1` 激活环境，再直接使用 `python`。
+
+conda（Python 3.12）：
 
 ```bash
 conda activate minesweeper
-python -m pip install -e .
+python -m pip install -e ".[dev]"
 ```
+
+## 多设备开发
+
+仓库是唯一的同步渠道。用 Claude Code 打开项目时会自动拉取最新代码；换电脑后运行 `/resume` 接着做，离开前运行 `/handoff` 更新进度、测试、提交并推送。交接信息见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 ## 启动
 

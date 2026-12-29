@@ -1,41 +1,41 @@
 # 测试方法
 
-本文档说明如何在 Windows 上验证 M0～M3（项目骨架、扫雷核心、经典界面及单机体验）以及 M4（C/S 多人竞技：服务器后端、Web 管理台与 PySide6 在线客户端）。
+本文档说明如何在 Windows 上验证 M0～M3（项目骨架、扫雷核心、经典界面及单机体验）M4（C/S 多人竞技：服务器后端、Web 管理台与 PySide6 在线客户端）以及 M5（AI 接口与观看模式）。
 
 ## 1. 准备环境
 
-打开 Anaconda Prompt、PowerShell 或 VS Code 终端：
+支持 Python 3.12 和 3.13。在 PowerShell 或 VS Code 终端中进入项目目录，然后任选一种方式。
+
+### venv
+
+venv（Python 3.12 或 3.13，PowerShell，无需激活）：
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+```
+
+如果找不到 `py`，把 `py -3.13` 换成 `python`。之后把本文档命令里的 `python` 换成 `.\.venv\Scripts\python`，或先激活环境：
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### conda
 
 ```bash
 conda activate minesweeper
+python -m pip install -e ".[dev]"
 ```
 
-在 Anaconda Prompt 中进入项目目录：
-
-```bat
-cd /d D:\projects\killTime
-```
-
-在 PowerShell 中可以使用：
-
-```powershell
-Set-Location D:\projects\killTime
-```
-
-安装当前项目：
-
-```bash
-python -m pip install -e .
-```
-
-确认解释器来自独立环境：
+### 确认解释器
 
 ```bash
 python --version
-where python
+python -c "import sys; print(sys.executable)"
 ```
 
-预期 Python 为 3.12，解释器路径包含 `D:\anaconda3\envs\minesweeper`。
+预期版本为 3.12 或 3.13，路径位于项目的 `.venv` 或 conda 的 `minesweeper` 环境中。
 
 ## 2. 一键执行全量测试
 
@@ -46,14 +46,15 @@ python -m pytest
 当前预期结果：
 
 ```text
-111 passed
+157 passed
 ```
 
 测试包括：
 
 - 39 项扫雷核心测试；
 - 8 项持久化测试；
-- 23 项 UI 与窗口测试（含 4 项在线客户端 offscreen 渲染）；
+- 42 项 UI 与窗口测试（含在线客户端与 AI 观看模式）；
+- 27 项 AI 接口与随机 AI 测试；
 - 4 项 DPI 隔离子进程测试；
 - 1 项应用启动冒烟测试；
 - 36 项 C/S 测试（账号、比赛管理器、REST/WebSocket、Web 管理台、在线 HTTP 客户端）。
@@ -123,7 +124,7 @@ python -m pytest tests/ui tests/test_app.py -v
 当前预期结果：
 
 ```text
-20 passed
+43 passed
 ```
 
 UI 测试覆盖：
@@ -423,3 +424,22 @@ python -m pytest tests/test_dpi.py -v
 验证损坏恢复前先关闭游戏并备份该文件，然后把内容改为不完整 JSON 后重启。预期程序不崩溃，并恢复初级、经典主题和启用音效的默认设置。测试后可恢复备份。
 
 自动化或临时运行可设置 `MINESWEEPER_DATA_DIR` 指向测试目录，避免读写真实用户数据。
+
+## 13. M5 AI 测试
+
+```bash
+python -m pytest tests/ai tests/ui/test_agent_mode.py -v
+```
+
+预期 `45 passed`，覆盖 AI 接口不含种子与雷位、动作合法性校验、随机 AI 必达终局、启动/暂停/继续/单步/停止、调速、非法动作拒绝与记录、异常与超时、工作线程结果回到主线程，以及观看模式不影响玩家成绩。
+
+### 人工验证
+
+1. 选择“AI → 观看 AI”，确认棋盘下方出现控制面板且没有裁切；
+2. 点击“单步”，确认只执行一步，并显示步数与坐标；
+3. 点击“继续”，拖动速度滑块，确认播放速度立即变化，窗口可正常拖动；
+4. 按 `P` 暂停再继续，确认棋盘保持不变且计时同步停止/恢复；
+5. 观看期间点击棋盘，确认没有反应；
+6. 一局结束后点击“再来一局”，确认自动开始新局；
+7. 在深色主题和高级难度下重复检查面板显示；
+8. 再次选择“观看 AI”退出，确认面板消失、窗口恢复原尺寸，且最佳成绩未变化。

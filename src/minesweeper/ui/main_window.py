@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QKeyEvent
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -18,12 +18,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from minesweeper.ai import AgentDecision, MinesweeperAgent, RandomAgent
 from minesweeper.audio import QtSoundPlayer, SoundPlayer
 from minesweeper.core import (
     BEGINNER,
     EXPERT,
     INTERMEDIATE,
     Action,
+    ActionResult,
     ActionType,
     CellState,
     Difficulty,
@@ -32,10 +34,13 @@ from minesweeper.core import (
     Position,
 )
 from minesweeper.persistence import AppRepository, AppSettings, JsonAppRepository
+from minesweeper.ui.agent_controller import AgentController, AgentRunState, RejectedDecision
+from minesweeper.ui.agent_panel import AgentPanel
 from minesweeper.ui.board_widget import BoardWidget
 from minesweeper.ui.custom_difficulty_dialog import CustomDifficultyDialog
 from minesweeper.ui.themes import get_theme
 
+AgentFactory = Callable[[], MinesweeperAgent]
 GameFactory = Callable[[Difficulty], MinesweeperGame]
 DialogFactory = Callable[[Difficulty, QWidget], CustomDifficultyDialog]
 
@@ -76,6 +81,7 @@ class MainWindow(QMainWindow):
         sound_player: SoundPlayer | None = None,
         notifier: NotificationSink | None = None,
         dialog_factory: DialogFactory | None = None,
+        agent_factory: AgentFactory | None = None,
     ) -> None:
         super().__init__()
         self.setObjectName("mainWindow")
@@ -95,6 +101,7 @@ class MainWindow(QMainWindow):
         self._paused = False
         self._terminal_handled = False
         self._animation_step = 0
+        self._watching_agent = False
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -110,6 +117,23 @@ class MainWindow(QMainWindow):
         self._reset_button.setFixedSize(40, 36)
         self._reset_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._reset_button.clicked.connect(self.reset_game)
+
+        self._agent_panel = AgentPanel()
+        self._agent_panel.hide()
+        self._agent_controller = AgentController(
+            agent_factory or RandomAgent,
+            lambda: self._game.public_state(),
+            self._apply_agent_action,
+            interval_ms=self._agent_panel.interval_ms,
+            parent=self,
+        )
+        self._agent_controller.state_changed.connect(self._sync_agent_view)
+        self._agent_controller.action_applied.connect(self._show_agent_action)
+        self._agent_controller.action_rejected.connect(self._show_agent_rejection)
+        self._agent_panel.toggle_requested.connect(self._toggle_agent)
+        self._agent_panel.step_requested.connect(self._agent_controller.step)
+        self._agent_panel.stop_requested.connect(self._agent_controller.stop)
+        self._agent_panel.interval_changed.connect(self._agent_controller.set_interval)
 
         self._status_panel = self._create_status_panel()
         self._board = self._create_board(self._difficulty)
@@ -130,6 +154,7 @@ class MainWindow(QMainWindow):
         root_layout.setSpacing(7)
         root_layout.addWidget(self._status_panel)
         root_layout.addWidget(self._board_container, alignment=Qt.AlignmentFlag.AlignCenter)
+        root_layout.addWidget(self._agent_panel)
         self.setCentralWidget(self._central)
 
         self._difficulty_actions: dict[str, QAction] = {}
@@ -137,6 +162,7 @@ class MainWindow(QMainWindow):
         self._create_menu()
         self._apply_theme()
         self._sync_view()
+        self._sync_agent_view()
         self._fit_to_contents()
 
     @property
@@ -187,6 +213,22 @@ class MainWindow(QMainWindow):
     def animation_active(self) -> bool:
         return self._animation_timer.isActive()
 
+    @property
+    def watching_agent(self) -> bool:
+        return self._watching_agent
+
+    @property
+    def agent_controller(self) -> AgentController:
+        return self._agent_controller
+
+    @property
+    def agent_panel(self) -> AgentPanel:
+        return self._agent_panel
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._agent_controller.stop()
+        super().closeEvent(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_F2:
             self.reset_game()
@@ -200,6 +242,7 @@ class MainWindow(QMainWindow):
 
     def reset_game(self) -> None:
         """Start a fresh game at the current difficulty."""
+        self._agent_controller.reset()
         self._timer.stop()
         self._stop_animation()
         self._elapsed_seconds = 0
@@ -212,6 +255,7 @@ class MainWindow(QMainWindow):
 
     def select_difficulty(self, difficulty: Difficulty) -> None:
         """Switch difficulty, rebuild the board, and persist the selection."""
+        self._agent_controller.reset()
         self._difficulty = difficulty
         self._timer.stop()
         self._stop_animation()
@@ -238,7 +282,23 @@ class MainWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.select_difficulty(dialog.difficulty)
 
+    def set_watching_agent(self, enabled: bool) -> None:
+        """Enter or leave watch mode, always with a fresh game."""
+        if enabled == self._watching_agent:
+            return
+        self._watching_agent = enabled
+        self._watch_action.setChecked(enabled)
+        self._agent_panel.setVisible(enabled)
+        self.reset_game()
+        self._fit_to_contents()
+
     def toggle_pause(self) -> None:
+        if self._watching_agent:
+            if self._agent_controller.state is AgentRunState.RUNNING:
+                self._agent_controller.pause()
+            elif self._agent_controller.state is AgentRunState.PAUSED:
+                self._agent_controller.start()
+            return
         if self._game.status is not GameStatus.ACTIVE:
             return
         self._paused = not self._paused
@@ -323,6 +383,11 @@ class MainWindow(QMainWindow):
         game_menu.addSeparator()
         game_menu.addAction("最佳成绩(&T)…", self.show_best_times)
 
+        agent_menu = self.menuBar().addMenu("AI(&A)")
+        self._watch_action = agent_menu.addAction("观看 AI(&W)")
+        self._watch_action.setCheckable(True)
+        self._watch_action.toggled.connect(self.set_watching_agent)
+
         settings_menu = self.menuBar().addMenu("设置(&S)")
         theme_group = QActionGroup(self)
         theme_group.setExclusive(True)
@@ -342,7 +407,7 @@ class MainWindow(QMainWindow):
         self._sound_action.toggled.connect(self.set_sound_enabled)
 
     def _reveal(self, position: Position) -> None:
-        if self._paused:
+        if self._paused or self._watching_agent:
             return
         was_ready = self._game.status is GameStatus.READY
         result = self._game.apply_action(Action(ActionType.REVEAL, position))
@@ -351,7 +416,7 @@ class MainWindow(QMainWindow):
         self._handle_result(result.accepted, result.exploded, "reveal")
 
     def _toggle_flag(self, position: Position) -> None:
-        if self._paused:
+        if self._paused or self._watching_agent:
             return
         state = self._game.public_state().cell_at(position).state
         action_type = ActionType.UNFLAG if state is CellState.FLAGGED else ActionType.FLAG
@@ -359,10 +424,75 @@ class MainWindow(QMainWindow):
         self._handle_result(result.accepted, result.exploded, "flag")
 
     def _chord(self, position: Position) -> None:
-        if self._paused:
+        if self._paused or self._watching_agent:
             return
         result = self._game.apply_action(Action(ActionType.CHORD, position))
         self._handle_result(result.accepted, result.exploded, "reveal")
+
+    def _toggle_agent(self) -> None:
+        if self._agent_controller.state is AgentRunState.RUNNING:
+            self._agent_controller.pause()
+            return
+        if self._agent_controller.state not in {AgentRunState.IDLE, AgentRunState.PAUSED}:
+            self.reset_game()
+        self._agent_controller.start()
+
+    def _apply_agent_action(self, action: Action) -> ActionResult:
+        result = self._game.apply_action(action)
+        flagging = action.action_type in {ActionType.FLAG, ActionType.UNFLAG}
+        self._handle_result(result.accepted, result.exploded, "flag" if flagging else "reveal")
+        self._sync_agent_clock()
+        return result
+
+    def _show_agent_action(self, decision: AgentDecision, result: ActionResult) -> None:
+        verb = {
+            ActionType.REVEAL: "翻开",
+            ActionType.FLAG: "插旗",
+            ActionType.UNFLAG: "取消旗帜",
+            ActionType.CHORD: "快速展开",
+        }[result.action.action_type]
+        position = result.action.position
+        text = (
+            f"第 {self._agent_controller.action_count} 步:{verb} "
+            f"{position.row + 1} 行 {position.column + 1} 列"
+        )
+        self._agent_panel.show_action(text)
+        self._agent_panel.setToolTip(decision.reason)
+
+    def _show_agent_rejection(self, rejection: RejectedDecision) -> None:
+        self._agent_panel.show_action("已拒绝一个非法动作")
+        self._agent_panel.setToolTip(rejection.reason)
+
+    def _sync_agent_view(self) -> None:
+        state = self._agent_controller.state
+        text = {
+            AgentRunState.IDLE: "准备就绪",
+            AgentRunState.RUNNING: "运行中",
+            AgentRunState.PAUSED: "已暂停",
+            AgentRunState.STOPPED: "已停止",
+            AgentRunState.FINISHED: ("胜利" if self._game.status is GameStatus.WON else "踩到地雷"),
+            AgentRunState.FAILED: self._agent_controller.message,
+        }[state]
+        self._agent_panel.show_status(state, f"AI 状态:{text}")
+        if state is AgentRunState.IDLE:
+            self._agent_panel.show_action("尚未行动")
+            self._agent_panel.setToolTip("")
+        self._sync_agent_clock()
+        self._sync_pause_action()
+
+    def _sync_agent_clock(self) -> None:
+        """Count time only while the agent is actually running."""
+        if not self._watching_agent:
+            return
+        counting = (
+            self._agent_controller.state is AgentRunState.RUNNING
+            and self._game.status is GameStatus.ACTIVE
+            and self._elapsed_seconds < 999
+        )
+        if not counting:
+            self._timer.stop()
+        elif not self._timer.isActive():
+            self._timer.start()
 
     def _handle_result(self, accepted: bool, exploded: Position | None, sound: str) -> None:
         if not accepted:
@@ -381,6 +511,13 @@ class MainWindow(QMainWindow):
             self._handle_terminal_state()
 
     def _handle_terminal_state(self) -> None:
+        if self._watching_agent:
+            # The panel reports the result; agent games never count as the player's record.
+            won = self._game.status is GameStatus.WON
+            self._play_sound("win" if won else "loss")
+            if won:
+                self._start_win_animation()
+            return
         if self._game.status is GameStatus.WON:
             is_record = self._repository.record_best_time(self._difficulty, self._elapsed_seconds)
             self._play_sound("win")
@@ -404,8 +541,13 @@ class MainWindow(QMainWindow):
         self._sync_pause_action()
 
     def _sync_pause_action(self) -> None:
-        self._pause_action.setEnabled(self._game.status is GameStatus.ACTIVE)
-        self._pause_action.setText("继续(&P)\tP" if self._paused else "暂停(&P)\tP")
+        paused = self._paused
+        enabled = self._game.status is GameStatus.ACTIVE
+        if self._watching_agent:
+            paused = self._agent_controller.state is AgentRunState.PAUSED
+            enabled = paused or self._agent_controller.state is AgentRunState.RUNNING
+        self._pause_action.setEnabled(enabled)
+        self._pause_action.setText("继续(&P)\tP" if paused else "暂停(&P)\tP")
 
     def _tick_timer(self) -> None:
         if self._paused or self._game.status is not GameStatus.ACTIVE:
@@ -420,7 +562,7 @@ class MainWindow(QMainWindow):
         self._central.setStyleSheet(
             f"#gamePanel {{ background: {theme.panel}; color: {theme.text}; }}"
             f"#pauseOverlay {{ background: {theme.revealed}; color: {theme.text}; "
-            "font: bold 24px 'Microsoft YaHei'; }}"
+            "font: bold 24px 'Microsoft YaHei'; }"
         )
         counter_style = (
             f"background: {theme.counter_background}; color: {theme.counter_text}; "
@@ -435,6 +577,7 @@ class MainWindow(QMainWindow):
             f"background: {theme.revealed}; color: {theme.text}; font: bold 24px 'Microsoft YaHei';"
         )
         self._board.set_theme(theme)
+        self._agent_panel.set_theme(theme)
         for name, action in self._theme_actions.items():
             action.setChecked(name == theme.name)
 

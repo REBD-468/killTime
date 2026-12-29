@@ -67,6 +67,7 @@
 | [PROJECT_RULES.md](PROJECT_RULES.md) | 项目过程和文档维护规则 | 规则新增或调整时 |
 | [DEVELOPMENT_TODOS.md](DEVELOPMENT_TODOS.md) | 里程碑任务、完成状态、验收标准、新需求 | 任务或需求状态变化时 |
 | [EXECUTION_LOG.md](EXECUTION_LOG.md) | 实际执行流水、结果、验证和异常 | 每轮实际操作后 |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | 多设备交接：当前状态、停在哪里、待验证、设备备注 | 每次会话结束（`/handoff`） |
 
 ## 每轮工作的标准流程
 
