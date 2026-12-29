@@ -19,6 +19,7 @@ class BoardWidget(QWidget):
 
     NUMBER_COLORS: ClassVar[dict[int, str]] = dict(CLASSIC.number_colors)
     CELL_SIZE = 28
+    HIGHLIGHT_COLOR = "#ff8c00"
 
     def __init__(self, rows: int, columns: int, *, theme: Theme = CLASSIC) -> None:
         super().__init__()
@@ -28,6 +29,8 @@ class BoardWidget(QWidget):
         self._theme = theme
         self._last_state: PublicGameState | None = None
         self._last_exploded: Position | None = None
+        self._highlighted: Position | None = None
+        self._styles: dict[Position, str] = {}
         self._buttons: dict[Position, CellButton] = {}
 
         layout = QGridLayout(self)
@@ -60,6 +63,21 @@ class BoardWidget(QWidget):
     def button_at(self, position: Position) -> CellButton:
         """Return the visual button for a board position."""
         return self._buttons[position]
+
+    @property
+    def highlighted(self) -> Position | None:
+        return self._highlighted
+
+    def set_highlight(self, position: Position | None) -> None:
+        """Outline one cell, replacing the previous outline."""
+        previous, self._highlighted = self._highlighted, position
+        if self._last_state is None:
+            return
+        for changed in (previous, position):
+            if changed is not None:
+                self._render_cell(
+                    self._last_state.cell_at(changed), self._last_state.status, self._last_exploded
+                )
 
     def set_theme(self, theme: Theme) -> None:
         """Apply a theme and redraw the latest immutable snapshot."""
@@ -113,7 +131,13 @@ class BoardWidget(QWidget):
 
         button.setText(text)
         button.setProperty("cellState", visual_state)
-        button.setStyleSheet(self._style_for(visual_state, color))
+        style = self._style_for(visual_state, color)
+        if cell.position == self._highlighted:
+            style += f"QPushButton {{ border: 3px solid {self.HIGHLIGHT_COLOR}; }}"
+        # Re-parsing a style sheet is slow, so untouched cells keep theirs.
+        if self._styles.get(cell.position) != style:
+            self._styles[cell.position] = style
+            button.setStyleSheet(style)
 
     def _style_for(self, visual_state: str, color: str) -> str:
         common = f"font: bold 16px 'Consolas'; color: {color}; padding: 0;"

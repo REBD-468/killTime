@@ -37,6 +37,11 @@ class AgentPanel(QFrame):
         self._status_label.setObjectName("agentStatus")
         self._action_label = QLabel()
         self._action_label.setObjectName("agentAction")
+        self._reason_label = QLabel()
+        self._reason_label.setObjectName("agentReason")
+        self._reason_label.setWordWrap(True)
+        self._reason_label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._reason_label.setFixedHeight(self.fontMetrics().lineSpacing() * 2 + 4)
         self._toggle_button = self._create_button("开始", "agentToggle")
         self._toggle_button.clicked.connect(self.toggle_requested)
         self._step_button = self._create_button("单步", "agentStep")
@@ -65,6 +70,7 @@ class AgentPanel(QFrame):
         layout.setSpacing(5)
         layout.addWidget(self._status_label)
         layout.addWidget(self._action_label)
+        layout.addWidget(self._reason_label)
         layout.addLayout(buttons)
         layout.addLayout(speed)
 
@@ -80,6 +86,10 @@ class AgentPanel(QFrame):
     def action_text(self) -> str:
         return self._action_label.text()
 
+    @property
+    def reason_text(self) -> str:
+        return self._reason_label.text()
+
     def show_status(self, state: AgentRunState, text: str) -> None:
         self._status_label.setText(text)
         self._toggle_button.setText(
@@ -92,8 +102,9 @@ class AgentPanel(QFrame):
         self._step_button.setEnabled(state in {AgentRunState.IDLE, AgentRunState.PAUSED})
         self._stop_button.setEnabled(state in {AgentRunState.RUNNING, AgentRunState.PAUSED})
 
-    def show_action(self, text: str) -> None:
+    def show_action(self, text: str, reason: str = "") -> None:
         self._action_label.setText(text)
+        self._reason_label.setText(reason)
 
     def set_theme(self, theme: Theme) -> None:
         disabled = theme.dark_border if theme.name == CLASSIC.name else theme.light_border

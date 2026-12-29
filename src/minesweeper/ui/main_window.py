@@ -18,7 +18,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from minesweeper.ai import AgentDecision, MinesweeperAgent, RandomAgent
+from minesweeper.ai import (
+    AgentDecision,
+    EasyAgent,
+    ExpertAgent,
+    HardAgent,
+    LogicAgent,
+    MinesweeperAgent,
+    NormalAgent,
+    RandomAgent,
+)
 from minesweeper.audio import QtSoundPlayer, SoundPlayer
 from minesweeper.core import (
     BEGINNER,
@@ -34,7 +43,13 @@ from minesweeper.core import (
     Position,
 )
 from minesweeper.persistence import AppRepository, AppSettings, JsonAppRepository
-from minesweeper.ui.agent_controller import AgentController, AgentRunState, RejectedDecision
+from minesweeper.ui.agent_controller import (
+    AgentController,
+    AgentRunState,
+    DecisionExecutor,
+    RejectedDecision,
+    ThreadedExecutor,
+)
 from minesweeper.ui.agent_panel import AgentPanel
 from minesweeper.ui.board_widget import BoardWidget
 from minesweeper.ui.custom_difficulty_dialog import CustomDifficultyDialog
@@ -42,6 +57,7 @@ from minesweeper.ui.themes import get_theme
 
 AgentFactory = Callable[[], MinesweeperAgent]
 GameFactory = Callable[[Difficulty], MinesweeperGame]
+THINK_SECONDS = (0.2, 1.0, 3.0)
 DialogFactory = Callable[[Difficulty, QWidget], CustomDifficultyDialog]
 
 
@@ -82,6 +98,7 @@ class MainWindow(QMainWindow):
         notifier: NotificationSink | None = None,
         dialog_factory: DialogFactory | None = None,
         agent_factory: AgentFactory | None = None,
+        agent_executor: DecisionExecutor | None = None,
     ) -> None:
         super().__init__()
         self.setObjectName("mainWindow")
@@ -102,6 +119,8 @@ class MainWindow(QMainWindow):
         self._terminal_handled = False
         self._animation_step = 0
         self._watching_agent = False
+        self._agent_factory: AgentFactory = agent_factory or LogicAgent
+        self._think_seconds = 1.0
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -120,10 +139,12 @@ class MainWindow(QMainWindow):
 
         self._agent_panel = AgentPanel()
         self._agent_panel.hide()
+        self._threaded_executor = ThreadedExecutor(self)
         self._agent_controller = AgentController(
-            agent_factory or RandomAgent,
+            lambda: self._agent_factory(),
             lambda: self._game.public_state(),
             self._apply_agent_action,
+            executor=agent_executor or self._threaded_executor,
             interval_ms=self._agent_panel.interval_ms,
             parent=self,
         )
@@ -227,6 +248,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._agent_controller.stop()
+        self._threaded_executor.wait(1000)
         super().closeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -291,6 +313,21 @@ class MainWindow(QMainWindow):
         self._agent_panel.setVisible(enabled)
         self.reset_game()
         self._fit_to_contents()
+
+    def select_agent(self, factory: AgentFactory) -> None:
+        """Choose who plays in watch mode; an agent game in progress starts over."""
+        self._agent_factory = factory
+        if self._watching_agent:
+            self.reset_game()
+
+    def set_think_seconds(self, seconds: float) -> None:
+        """Limit how long the expert agent may think per move, from the next game on."""
+        self._think_seconds = seconds
+        if self._watching_agent:
+            self.reset_game()
+
+    def _create_expert_agent(self) -> ExpertAgent:
+        return ExpertAgent(time_limit=self._think_seconds)
 
     def toggle_pause(self) -> None:
         if self._watching_agent:
@@ -387,6 +424,37 @@ class MainWindow(QMainWindow):
         self._watch_action = agent_menu.addAction("观看 AI(&W)")
         self._watch_action.setCheckable(True)
         self._watch_action.toggled.connect(self.set_watching_agent)
+        agent_menu.addSeparator()
+        agent_group = QActionGroup(self)
+        agent_group.setExclusive(True)
+        agents: tuple[tuple[str, AgentFactory], ...] = (
+            ("随机 AI", RandomAgent),
+            ("逻辑 AI(不猜测)", LogicAgent),
+            ("简单 AI", EasyAgent),
+            ("普通 AI", NormalAgent),
+            ("困难 AI", HardAgent),
+            ("专家 AI", self._create_expert_agent),
+        )
+        for label, factory in agents:
+            action = agent_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(factory == self._agent_factory)
+            action.triggered.connect(
+                lambda checked=False, selected=factory: self.select_agent(selected)
+            )
+            agent_group.addAction(action)
+        agent_menu.addSeparator()
+        think_menu = agent_menu.addMenu("专家思考上限(&T)")
+        think_group = QActionGroup(self)
+        think_group.setExclusive(True)
+        for seconds in THINK_SECONDS:
+            action = think_menu.addAction(f"{seconds:g} 秒")
+            action.setCheckable(True)
+            action.setChecked(seconds == self._think_seconds)
+            action.triggered.connect(
+                lambda checked=False, selected=seconds: self.set_think_seconds(selected)
+            )
+            think_group.addAction(action)
 
         settings_menu = self.menuBar().addMenu("设置(&S)")
         theme_group = QActionGroup(self)
@@ -456,12 +524,11 @@ class MainWindow(QMainWindow):
             f"第 {self._agent_controller.action_count} 步:{verb} "
             f"{position.row + 1} 行 {position.column + 1} 列"
         )
-        self._agent_panel.show_action(text)
-        self._agent_panel.setToolTip(decision.reason)
+        self._agent_panel.show_action(text, decision.reason)
+        self._board.set_highlight(position)
 
     def _show_agent_rejection(self, rejection: RejectedDecision) -> None:
-        self._agent_panel.show_action("已拒绝一个非法动作")
-        self._agent_panel.setToolTip(rejection.reason)
+        self._agent_panel.show_action("已拒绝一个非法动作", rejection.reason)
 
     def _sync_agent_view(self) -> None:
         state = self._agent_controller.state
@@ -471,12 +538,13 @@ class MainWindow(QMainWindow):
             AgentRunState.PAUSED: "已暂停",
             AgentRunState.STOPPED: "已停止",
             AgentRunState.FINISHED: ("胜利" if self._game.status is GameStatus.WON else "踩到地雷"),
+            AgentRunState.NEEDS_GUESS: f"需要猜测,{self._agent_controller.message}",
             AgentRunState.FAILED: self._agent_controller.message,
         }[state]
         self._agent_panel.show_status(state, f"AI 状态:{text}")
         if state is AgentRunState.IDLE:
             self._agent_panel.show_action("尚未行动")
-            self._agent_panel.setToolTip("")
+            self._board.set_highlight(None)
         self._sync_agent_clock()
         self._sync_pause_action()
 

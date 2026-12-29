@@ -5,10 +5,11 @@ from time import monotonic, sleep
 
 import pytest
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
+from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton, QSlider
 
-from minesweeper.ai import Action, ActionType, AgentDecision, RandomAgent
+from minesweeper.ai import Action, ActionType, AgentDecision, LogicAgent, RandomAgent
 from minesweeper.core import (
     BEGINNER,
     INTERMEDIATE,
@@ -18,7 +19,12 @@ from minesweeper.core import (
     Position,
 )
 from minesweeper.persistence import JsonAppRepository
-from minesweeper.ui.agent_controller import AgentController, AgentRunState, ThreadedExecutor
+from minesweeper.ui.agent_controller import (
+    AgentController,
+    AgentRunState,
+    InlineExecutor,
+    ThreadedExecutor,
+)
 from minesweeper.ui.main_window import MainWindow
 
 
@@ -71,6 +77,7 @@ def window(application, tmp_path: Path) -> MainWindow:
         repository=JsonAppRepository(tmp_path / "settings.json"),
         notifier=RecordingNotifier(),
         agent_factory=lambda: RandomAgent(2),
+        agent_executor=InlineExecutor(),
     )
     window.set_sound_enabled(False)
     window.show()
@@ -148,10 +155,10 @@ def test_agent_exception_and_giving_up_end_the_run(application) -> None:
     wait_until(lambda: controller.state is AgentRunState.FAILED)
     assert controller.message == "AI 运行出错"
 
-    _, controller = make_controller(StubAgent(lambda state, token: AgentDecision(None, "需要猜测")))
+    _, controller = make_controller(StubAgent(lambda state, token: AgentDecision(None, "放弃")))
     controller.start()
     wait_until(lambda: controller.state is AgentRunState.FAILED)
-    assert controller.message == "需要猜测"
+    assert controller.message == "放弃"
 
 
 def slow_choice(state, token) -> AgentDecision:
@@ -286,3 +293,95 @@ def test_changing_difficulty_while_running_resets_the_agent(window: MainWindow) 
     assert window.game.status is GameStatus.READY
     window.agent_controller.step()
     assert window.agent_controller.action_count == 1
+
+
+def test_needing_a_guess_ends_the_run_without_failing(application) -> None:
+    decision = AgentDecision(None, "没有可确定的格子", needs_guess=True)
+    game, controller = make_controller(StubAgent(lambda state, token: decision))
+    controller.start()
+    wait_until(lambda: controller.state is AgentRunState.NEEDS_GUESS)
+    assert controller.message == "没有可确定的格子"
+    assert game.status is GameStatus.READY
+
+
+def test_logic_agent_shows_its_rule_and_target(window: MainWindow) -> None:
+    window.select_agent(LogicAgent)
+    window.set_watching_agent(True)
+    window.agent_controller.step()
+    target = Position(4, 4)
+    assert window.board.highlighted == target
+    assert window.board.HIGHLIGHT_COLOR in window.board.button_at(target).styleSheet()
+    assert window.agent_panel.reason_text.startswith("开局")
+
+    window.agent_controller.step()
+    assert window.board.highlighted != target
+    assert window.board.HIGHLIGHT_COLOR not in window.board.button_at(target).styleSheet()
+    assert "规则" in window.agent_panel.reason_text
+
+    window.reset_game()
+    assert window.board.highlighted is None
+    assert window.agent_panel.reason_text == ""
+
+
+def test_window_reports_when_the_logic_agent_must_guess(window: MainWindow) -> None:
+    window.select_agent(LogicAgent)
+    window.select_difficulty(Difficulty(1, 3, 1))
+    window._game_factory = lambda difficulty: MinesweeperGame(difficulty, seed=1)
+    window.set_watching_agent(True)
+    window.agent_controller.step()
+    window.agent_controller.step()
+    assert window.agent_controller.state is AgentRunState.NEEDS_GUESS
+    assert window.agent_panel.status_text.startswith("AI 状态:需要猜测")
+    assert window.findChild(QPushButton, "agentToggle").text() == "再来一局"
+    assert not window.timer_active
+
+
+def test_agent_menu_switches_players_and_restarts(window: MainWindow) -> None:
+    window.set_watching_agent(True)
+    window.agent_controller.step()
+    actions = {action.text(): action for action in window.findChildren(QAction)}
+    actions["逻辑 AI(不猜测)"].trigger()
+    assert actions["逻辑 AI(不猜测)"].isChecked() and not actions["随机 AI"].isChecked()
+    assert window.game.status is GameStatus.READY
+    window.agent_controller.step()
+    assert window.agent_panel.reason_text.startswith("开局")
+
+
+def test_window_runs_the_expert_agent_on_a_worker_by_default(application, tmp_path: Path) -> None:
+    window = MainWindow(
+        BEGINNER,
+        game_factory=lambda difficulty: MinesweeperGame(difficulty, seed=1),
+        repository=JsonAppRepository(tmp_path / "settings.json"),
+        notifier=RecordingNotifier(),
+    )
+    window.set_sound_enabled(False)
+    actions = {action.text(): action for action in window.findChildren(QAction)}
+    actions["0.2 秒"].trigger()
+    actions["专家 AI"].trigger()
+    window.set_watching_agent(True)
+    window.agent_controller.set_interval(0)
+    window.agent_controller.start()
+    assert window.agent_controller.action_count == 0
+    wait_until(lambda: window.agent_controller.state is AgentRunState.FINISHED)
+    assert window.agent_controller._agent._time_limit == 0.2
+    assert window.agent_controller.rejections == ()
+    window.close()
+
+
+def test_closing_the_window_cancels_a_thinking_agent(application, tmp_path: Path) -> None:
+    window = MainWindow(
+        BEGINNER,
+        repository=JsonAppRepository(tmp_path / "settings.json"),
+        agent_factory=lambda: StubAgent(slow_choice),
+    )
+    window.show()
+    window.set_watching_agent(True)
+    window.agent_controller.start()
+    QTest.qWait(30)
+    clock = QElapsedTimer()
+    clock.start()
+    window.close()
+    assert clock.elapsed() < 1000
+    assert window._threaded_executor.wait(0)
+    QTest.qWait(20)
+    assert window.game.status is GameStatus.READY

@@ -31,6 +31,7 @@ class AgentRunState(Enum):
     PAUSED = auto()
     STOPPED = auto()
     FINISHED = auto()
+    NEEDS_GUESS = auto()
     FAILED = auto()
 
 
@@ -88,13 +89,18 @@ class _DecisionTask(QRunnable):
 
 
 class ThreadedExecutor(QObject):
-    """Compute on a worker thread and deliver through a queued signal to the main thread."""
+    """Compute on one worker thread and deliver through a queued signal to the main thread.
+
+    With a single thread, a cancelled decision ends before the next one starts, so an agent is
+    never called concurrently.
+    """
 
     _decided = Signal(int, object, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._pool = QThreadPool(self)
+        self._pool.setMaxThreadCount(1)
         self._callbacks: dict[int, DeliverDecision] = {}
         self._decided.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
 
@@ -113,6 +119,10 @@ class ThreadedExecutor(QObject):
             self._decided.emit(request_id, decision, error)
 
         self._pool.start(_DecisionTask(work))
+
+    def wait(self, timeout_ms: int) -> bool:
+        """Wait for cancelled work to end, for example before the window is destroyed."""
+        return self._pool.waitForDone(timeout_ms)
 
     @Slot(int, object, object)
     def _deliver(self, request_id: int, decision: object, error: Exception | None) -> None:
@@ -168,7 +178,7 @@ class AgentController(QObject):
 
     @property
     def message(self) -> str:
-        """Explain a failed run; empty otherwise."""
+        """Explain a failed run or one that needs a guess; empty otherwise."""
         return self._message
 
     @property
@@ -263,6 +273,8 @@ class AgentController(QObject):
             self._fail("AI 运行出错")
         elif not isinstance(decision, AgentDecision):
             self._reject(decision, "malformed_decision")
+        elif decision.action is None and decision.needs_guess:
+            self._set_state(AgentRunState.NEEDS_GUESS, decision.reason)
         elif decision.action is None:
             self._fail(decision.reason or "AI 没有可执行的动作")
         else:

@@ -26,10 +26,15 @@ class GameInfo:
 
 @dataclass(frozen=True, slots=True)
 class AgentDecision:
-    """The next action and why it was chosen; no action means the agent gives up."""
+    """The next action and why it was chosen.
+
+    No action ends the run. ``needs_guess`` then marks a normal outcome, where nothing more can
+    be proven, rather than a failure.
+    """
 
     action: Action | None
     reason: str = ""
+    needs_guess: bool = False
 
 
 class CancellationToken:
