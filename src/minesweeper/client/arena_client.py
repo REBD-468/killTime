@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
@@ -45,7 +45,11 @@ class ArenaClient:
         client: httpx.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = client or httpx.Client(base_url=self._base_url, timeout=10.0)
+        self._client = client or httpx.Client(
+            base_url=self._base_url,
+            timeout=10.0,
+            trust_env=False,  # A system proxy cannot reach the local network.
+        )
         self._token: str | None = None
         self._username: str | None = None
         self._lock = threading.Lock()
@@ -70,6 +74,13 @@ class ArenaClient:
         self._client.close()
 
     # -- auth ----------------------------------------------------------------
+
+    def enter(self, nickname: str) -> str:
+        """Enter without an account and return the name the server gave."""
+        data = self._request("POST", "/api/enter", json={"nickname": nickname})
+        self._token = str(data["token"])
+        self._username = str(data["username"])
+        return self._username
 
     def register(self, username: str, password: str) -> None:
         """Register a new account."""
@@ -113,6 +124,26 @@ class ArenaClient:
     def join(self, match_id: str) -> dict[str, Any]:
         """Join a match and return the snapshot."""
         return _as_dict(self._request("POST", f"/api/matches/{match_id}/join", auth=True))
+
+    def leave(self, match_id: str) -> None:
+        """Leave a match."""
+        self.remove_player(match_id, self._username or "")
+
+    def remove_player(self, match_id: str, username: str) -> None:
+        """Remove a player from a match (owner only, except for oneself)."""
+        path = f"/api/matches/{match_id}/players/{quote(username, safe='')}"
+        self._request("DELETE", path, auth=True)
+
+    def add_agent(self, match_id: str, level: str, actions_per_second: float) -> dict[str, Any]:
+        """Seat an agent in the lobby (owner only)."""
+        return _as_dict(
+            self._request(
+                "POST",
+                f"/api/matches/{match_id}/agents",
+                json={"level": level, "actions_per_second": actions_per_second},
+                auth=True,
+            )
+        )
 
     def start(self, match_id: str) -> dict[str, Any]:
         """Start a match (owner only)."""

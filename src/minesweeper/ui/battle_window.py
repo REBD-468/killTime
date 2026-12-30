@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from minesweeper.ai import EasyAgent, ExpertAgent, HardAgent, MinesweeperAgent, NormalAgent
+from minesweeper.ai import AGENT_LEVELS, MinesweeperAgent
 from minesweeper.battle import (
     BattleConfig,
     BattleMatch,
@@ -47,14 +47,6 @@ from minesweeper.ui.side_panel import SidePanel, window_style
 from minesweeper.ui.themes import CLASSIC, Theme
 from minesweeper.ui.window_fit import fit_window
 
-AgentBuilder = Callable[[float], MinesweeperAgent]
-
-LEVELS: tuple[tuple[str, AgentBuilder], ...] = (
-    ("简单", lambda think_seconds: EasyAgent()),
-    ("普通", lambda think_seconds: NormalAgent()),
-    ("困难", lambda think_seconds: HardAgent()),
-    ("专家", lambda think_seconds: ExpertAgent(time_limit=think_seconds)),
-)
 SPEEDS = (0.5, 1.0, 2.0, 3.0, 5.0)
 
 
@@ -115,7 +107,7 @@ class BattleWindow(QMainWindow):
             self._difficulty_box.addItem(label, item)
         self._difficulty_box.setCurrentIndex([item for _, item in choices].index(difficulty))
         self._level_box = self._create_box("battleLevel")
-        self._level_box.addItems([label for label, _ in LEVELS])
+        self._level_box.addItems(list(AGENT_LEVELS))
         self._level_box.setCurrentText("普通")
         self._speed_box = self._create_box("battleSpeed")
         for speed in SPEEDS:
@@ -290,7 +282,7 @@ class BattleWindow(QMainWindow):
 
     def _create_agent(self) -> MinesweeperAgent:
         config = self._require_match().config
-        return dict(LEVELS)[config.agent_name](config.agent_think_seconds)
+        return AGENT_LEVELS[config.agent_name](config.agent_think_seconds)
 
     def _require_match(self) -> BattleMatch:
         if self._match is None:

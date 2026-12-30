@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>扫雷对战</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #e4e4e1; --panel: #f6f6f3; --text: #1c1d1f; --muted: #5d6066; --line: #c3c4c0;
+    --accent: #1f5fbf; --accent-text: #ffffff; --danger: #b3261e; --good: #23733a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1d20; --panel: #292b2f; --text: #ececec; --muted: #a5a8ae; --line: #43464c;
+      --accent: #e0a02a; --accent-text: #1a1a1a; --danger: #ff8a80; --good: #7ed491;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .narrow { max-width: 460px; margin: 0 auto; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; margin-top: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grow { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; }
+  button, input, select {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; min-height: 44px; padding: 8px 14px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .primary, .toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .compact { min-height: 36px; padding: 4px 10px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .rooms li { border-top: 1px solid var(--line); padding: 10px 0; display: flex; gap: 10px; align-items: center; }
+  #message { min-height: 24px; color: var(--danger); margin-top: 10px; }
+  #offline { background: var(--danger); color: var(--bg); padding: 6px 12px; border-radius: 6px; margin-top: 10px; }
+  .game { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+  .game .panel { margin-top: 14px; }
+  @media (max-width: 860px) { .game { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+  .stats { display: flex; gap: 18px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  #boardScroll { overflow: auto; margin-top: 12px; overscroll-behavior: contain; }
+  #board { display: block; margin: 0 auto; touch-action: pan-x pan-y; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  #banner { font-size: 18px; font-weight: 700; margin-top: 12px; }
+  .players li { padding: 8px 0; border-top: 1px solid var(--line); }
+  .players li:first-child { border-top: 0; }
+  .players .top { display: flex; gap: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin-top: 5px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .won { color: var(--good); } .lost { color: var(--danger); }
+  #qr { width: 180px; height: 180px; background: #fff; display: block; border-radius: 4px; }
+  #inviteUrl { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+</style>
+</head>
+<body>
+<main>
+  <section id="enterView" class="narrow" hidden>
+    <h1>扫雷对战</h1>
+    <form id="enterForm" class="panel">
+      <label for="nickname">你的昵称</label>
+      <div class="row" style="margin-top:6px">
+        <input id="nickname" class="grow" maxlength="12" autocomplete="nickname" required>
+        <button class="primary">进入</button>
+      </div>
+      <p class="muted small" style="margin:10px 0 0">不用注册。大家的棋盘完全相同，各玩各的，先翻完安全格的人获胜。</p>
+    </form>
+  </section>
+
+  <section id="homeView" class="narrow" hidden>
+    <div class="row"><h1 class="grow">扫雷对战</h1><span id="who" class="muted"></span>
+      <button id="renameBtn" class="compact">换昵称</button></div>
+    <form id="createForm" class="panel">
+      <h2>创建房间</h2>
+      <div class="row">
+        <select id="difficulty" class="grow" aria-label="棋盘难度">
+          <option value="9,9,10,beginner">初级 9×9，10 雷</option>
+          <option value="16,16,40,intermediate">中级 16×16，40 雷</option>
+          <option value="16,30,99,expert">高级 16×30，99 雷</option>
+        </select>
+        <button class="primary">创建</button>
+      </div>
+    </form>
+    <div class="panel">
+      <h2>加入房间</h2>
+      <ul id="rooms" class="rooms"></ul>
+    </div>
+  </section>
+
+  <section id="roomView" hidden>
+    <div class="row"><h1 id="roomTitle" class="grow"></h1><button id="leaveBtn">离开房间</button></div>
+    <div id="offline" role="status" hidden>连接已断开，正在重连…</div>
+    <div class="game">
+      <div class="panel">
+        <div class="row">
+          <div class="stats grow"><span id="mines"></span><span id="clock"></span></div>
+          <button id="flagMode" class="toggle compact" aria-pressed="false">插旗模式</button>
+          <button id="zoomOut" class="compact" aria-label="缩小棋盘">−</button>
+          <button id="zoomIn" class="compact" aria-label="放大棋盘">+</button>
+        </div>
+        <div id="banner" role="status"></div>
+        <div id="boardScroll"><canvas id="board" role="img" aria-label="扫雷棋盘"></canvas></div>
+        <p id="help" class="muted small" style="margin:12px 0 0"></p>
+      </div>
+      <div>
+        <div class="panel">
+          <div class="row" style="margin-bottom:8px" id="ownerControls">
+            <button id="startBtn" class="primary grow">开始</button>
+          </div>
+          <h2>玩家</h2>
+          <ul id="players" class="players"></ul>
+          <div id="agentControls" class="row" style="margin-top:10px">
+            <select id="agentLevel" class="compact" style="flex:1 0 90px" aria-label="AI 难度">
+              <option>简单</option><option selected>普通</option><option>困难</option><option>专家</option>
+            </select>
+            <select id="agentSpeed" class="compact" aria-label="AI 速度">
+              <option value="0.5">0.5 步/秒</option><option value="1" selected>1 步/秒</option>
+              <option value="2">2 步/秒</option><option value="3">3 步/秒</option><option value="5">5 步/秒</option>
+            </select>
+            <button id="addAgent" class="compact">加入 AI</button>
+          </div>
+        </div>
+        <div id="invite" class="panel" hidden>
+          <h2>邀请同一网络的人</h2>
+          <img id="qr" alt="房间二维码">
+          <p id="inviteUrl" class="small"></p>
+          <button id="copyBtn" class="compact">复制网址</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div id="message" role="alert"></div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const touch = matchMedia("(pointer: coarse)").matches;
+const LONG_PRESS_MS = 350;
+const SLOP = 10;
+
+// ---- storage: the session belongs to this tab, so every window is its own player ----
+const read = (store, key) => { try { return store.getItem(key); } catch { return null; } };
+const write = (store, key, value) => {
+  try { value === null ? store.removeItem(key) : store.setItem(key, value); } catch { /* private mode */ }
+};
+const session = {
+  token: read(sessionStorage, "token"), name: "", room: read(sessionStorage, "room"),
+};
+function remember(key, value) { session[key] = value; write(sessionStorage, key, value); }
+
+// ---- server ----
+class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+async function api(method, path, body) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch { throw new ApiError("连不上服务器，请检查网络或房主是否已关闭程序", 0); }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = data && typeof data.detail === "string" ? data.detail : `请求失败（${response.status}）`;
+    if (response.status === 401) { signOut(); }
+    throw new ApiError(detail, response.status);
+  }
+  return data;
+}
+function say(text) { $("message").textContent = text || ""; }
+/** Run a user action, showing its error and blocking its button meanwhile. */
+async function attempt(button, work) {
+  say("");
+  if (button) button.disabled = true;
+  try { await work(); } catch (error) { say(error.message); } finally { if (button) button.disabled = false; sync(); }
+}
+
+// ---- views ----
+let snapshot = null, board = null, received = 0, info = { urls: [] }, roomTimer = 0;
+function show(view) {
+  for (const id of ["enterView", "homeView", "roomView"]) $(id).hidden = id !== view;
+  clearInterval(roomTimer);
+  if (view === "homeView") { $("who").textContent = session.name; refreshRooms(); roomTimer = setInterval(refreshRooms, 3000); }
+  if (view === "enterView") { $("nickname").value = read(localStorage, "nickname") || ""; $("nickname").focus(); }
+}
+function signOut() { remember("token", null); closeRoom(); show("enterView"); }
+
+$("enterForm").onsubmit = (event) => {
+  event.preventDefault();
+  attempt(event.submitter, async () => {
+    const entered = await api("POST", "/api/enter", { nickname: $("nickname").value });
+    write(localStorage, "nickname", $("nickname").value.trim());
+    remember("token", entered.token); session.name = entered.username;
+    await openInvitedRoom();
+  });
+};
+$("renameBtn").onclick = () => attempt($("renameBtn"), async () => { await api("POST", "/api/logout"); signOut(); });
+
+async function openInvitedRoom() {
+  const invited = new URLSearchParams(location.search).get("room");
+  if (invited) history.replaceState(null, "", location.pathname);
+  const target = invited || session.room;
+  if (!target) return show("homeView");
+  try { await joinRoom(target); } catch (error) {
+    if (error.status === 401) return;
+    remember("room", null); show("homeView"); say(error.message);
+  }
+}
+
+$("createForm").onsubmit = (event) => {
+  event.preventDefault();
+  attempt(event.submitter, async () => {
+    const [rows, columns, mines, name] = $("difficulty").value.split(",");
+    const made = await api("POST", "/api/matches", { rows: +rows, columns: +columns, mines: +mines, name });
+    await joinRoom(made.match_id);
+  });
+};
+const STATUS = { lobby: "等待开始", running: "进行中", finished: "已结束" };
+const size = (m) => `${m.rows}×${m.columns}，${m.mines} 雷`;
+async function refreshRooms() {
+  let rooms;
+  try { rooms = await api("GET", "/api/matches"); } catch (error) { say(error.message); return; }
+  const items = rooms.map((room) => {
+    const item = document.createElement("li"), text = document.createElement("div"), join = document.createElement("button");
+    text.className = "grow";
+    text.append(`${room.owner} 的房间`);
+    const detail = document.createElement("div");
+    detail.className = "muted small";
+    detail.textContent = `${size(room)} · ${room.player_count} 人 · ${STATUS[room.status]}`;
+    text.append(detail);
+    join.className = "compact"; join.textContent = "加入"; join.disabled = room.status !== "lobby";
+    join.onclick = () => attempt(null, () => joinRoom(room.match_id));
+    item.append(text, join);
+    return item;
+  });
+  if (!items.length) {
+    const empty = document.createElement("li");
+    empty.className = "muted"; empty.textContent = "还没有房间，创建一个吧";
+    items.push(empty);
+  }
+  $("rooms").replaceChildren(...items);
+}
+
+// ---- room ----
+let socket = null, retry = 0, retryDelay = 500, queue = Promise.resolve();
+async function joinRoom(id) {
+  const joined = await api("POST", `/api/matches/${encodeURIComponent(id)}/join`);
+  closeRoom();
+  remember("room", id);
+  board = null; zoom = 0;
+  show("roomView");
+  accept(joined);
+  connect();
+  const url = info.urls[0];
+  $("invite").dataset.ready = url ? "yes" : "";
+  if (url) { $("inviteUrl").textContent = `${url}/?room=${id}`; $("qr").src = `/qr.svg?room=${encodeURIComponent(id)}`; }
+}
+function closeRoom() {
+  clearTimeout(retry);
+  if (socket) { const old = socket; socket = null; old.close(); }
+  snapshot = null; $("offline").hidden = true; remember("room", null);
+}
+$("leaveBtn").onclick = () => attempt($("leaveBtn"), async () => {
+  const id = session.room;
+  closeRoom(); show("homeView");
+  await api("DELETE", `/api/matches/${id}/players/${encodeURIComponent(session.name)}`);
+  await refreshRooms();
+});
+
+function connect() {
+  clearTimeout(retry);
+  if (!session.room) return;
+  if (socket) { const old = socket; socket = null; old.close(); }
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const live = new WebSocket(`${scheme}://${location.host}/ws/matches/${session.room}?token=${encodeURIComponent(session.token)}`);
+  socket = live;
+  live.onmessage = (event) => { if (socket === live) { retryDelay = 500; $("offline").hidden = true; accept(JSON.parse(event.data)); } };
+  live.onclose = () => {
+    if (socket !== live) return;
+    $("offline").hidden = false;
+    retry = setTimeout(reconnect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 5000);
+  };
+}
+/** The room may be gone, or this player removed, by the time the network is back. */
+async function reconnect() {
+  try {
+    const current = await api("GET", `/api/matches/${session.room}`);
+    accept(current); loadBoard(); connect();
+  } catch (error) {
+    if (error.status === 404) { closeRoom(); show("homeView"); say("房间已关闭"); }
+    else if (error.status !== 401) { retry = setTimeout(reconnect, retryDelay); retryDelay = Math.min(retryDelay * 2, 5000); }
+  }
+}
+// A phone suspends the page while locked; catch up as soon as it is visible again.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && session.room && (!socket || socket.readyState !== WebSocket.OPEN)) {
+    clearTimeout(retry); retryDelay = 500; reconnect();
+  }
+});
+
+const mine = () => snapshot && snapshot.ranking.find((entry) => entry.username === session.name);
+function accept(next) {
+  if (next.match_id !== session.room) return;
+  const newRound = !snapshot || snapshot.round !== next.round;
+  snapshot = next; received = performance.now();
+  if (!mine()) { closeRoom(); show("homeView"); say("你已离开该房间"); return; }
+  if (newRound) { board = null; loadBoard(); }
+  sync();
+}
+async function loadBoard() {
+  const { round, match_id: id } = snapshot;
+  try {
+    const loaded = await api("GET", `/api/matches/${id}/board`);
+    if (snapshot && snapshot.round === round) { setBoard(loaded); }
+  } catch (error) { say(error.message); }
+}
+
+const RESULT = { won: "完成", lost: "踩雷", active: "", ready: "" };
+const seconds = (entry) => {
+  if (entry.elapsed === null) return "";
+  const live = snapshot.status === "running" && entry.status === "active";
+  return `${(entry.elapsed + (live ? (performance.now() - received) / 1000 : 0)).toFixed(1)} 秒`;
+};
+function sync() {
+  if (!snapshot || $("roomView").hidden) return;
+  const me = mine(), owner = snapshot.owner === session.name, lobby = snapshot.status === "lobby";
+  $("roomTitle").textContent = `${snapshot.owner} 的房间`;
+  $("startBtn").textContent = lobby ? "开始" : "再来一局";
+  $("ownerControls").hidden = !owner;
+  $("agentControls").hidden = !owner || !lobby;
+  $("invite").hidden = !lobby || !$("invite").dataset.ready;
+  $("clock").textContent = me ? seconds(me) || "0.0 秒" : "";
+  $("mines").textContent = `剩余 ${board ? board.remaining_mines : snapshot.mines} 雷`;
+  $("banner").textContent = headline(me, owner);
+  $("banner").className = me && snapshot.status !== "lobby" ? me.status : "";
+  $("players").replaceChildren(...snapshot.ranking.map((entry) => playerItem(entry, owner && lobby)));
+}
+function headline(me, owner) {
+  if (snapshot.status === "lobby") return owner ? "人到齐后点“开始”" : "等待房主开始…";
+  if (snapshot.status === "finished") {
+    const first = snapshot.ranking[0];
+    if (first.status !== "won") return "本局无人完成";
+    return first.username === me.username ? "你赢了！" : `${first.username} 获胜`;
+  }
+  if (me.status === "won") return "你已完成，等待其他人…";
+  if (me.status === "lost") return "你踩到地雷了，等待其他人…";
+  return "";
+}
+function playerItem(entry, removable) {
+  const item = document.createElement("li"), top = document.createElement("div"), name = document.createElement("span");
+  top.className = "top"; name.className = "grow";
+  const tags = [entry.username === session.name ? "你" : "", entry.username === snapshot.owner ? "房主" : "", entry.connected ? "" : "离线"].filter(Boolean);
+  name.textContent = entry.username;
+  const tag = document.createElement("span");
+  tag.className = "muted small"; tag.textContent = tags.length ? `（${tags.join("，")}）` : "";
+  name.append(tag); top.append(name);
+  if (snapshot.status !== "lobby") {
+    const result = document.createElement("span"); result.className = `small ${entry.status}`; result.textContent = RESULT[entry.status];
+    const progress = document.createElement("span"); progress.textContent = `${Math.floor(entry.progress * 100)}%`;
+    const time = document.createElement("span"); time.className = "muted small"; time.textContent = entry.status === "active" ? "" : seconds(entry);
+    top.append(result, time, progress);
+    const bar = document.createElement("div"), fill = document.createElement("i");
+    bar.className = "bar"; fill.style.width = `${entry.progress * 100}%`; bar.append(fill);
+    item.append(top, bar);
+  } else {
+    if (removable && entry.username !== session.name) {
+      const remove = document.createElement("button");
+      remove.className = "compact"; remove.textContent = "移除";
+      remove.onclick = () => attempt(remove, () => api("DELETE", `/api/matches/${session.room}/players/${encodeURIComponent(entry.username)}`));
+      top.append(remove);
+    }
+    item.append(top);
+  }
+  return item;
+}
+setInterval(() => { const me = mine(); if (me && snapshot.status === "running") $("clock").textContent = seconds(me); }, 100);
+
+$("startBtn").onclick = () => attempt($("startBtn"), async () => {
+  accept(await api("POST", `/api/matches/${session.room}/${snapshot.status === "lobby" ? "start" : "reset"}`));
+});
+$("addAgent").onclick = () => attempt($("addAgent"), async () => {
+  accept(await api("POST", `/api/matches/${session.room}/agents`, { level: $("agentLevel").value, actions_per_second: +$("agentSpeed").value }));
+});
+$("copyBtn").onclick = async () => {
+  const text = $("inviteUrl").textContent;
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch {
+    // Plain http pages have no clipboard access; the older command still works.
+    getSelection().selectAllChildren($("inviteUrl"));
+    copied = document.execCommand("copy");
+  }
+  $("copyBtn").textContent = copied ? "已复制" : "请长按网址复制";
+  setTimeout(() => { $("copyBtn").textContent = "复制网址"; }, 2000);
+};
+
+// ---- actions: sent one after another, so results arrive in order ----
+function send(action, cell) {
+  if (!playable()) return;
+  if (action === "flag" || action === "unflag") {  // Show flags at once; the reply is authoritative.
+    cell.state = action === "flag" ? "flagged" : "hidden";
+    board.remaining_mines += action === "flag" ? -1 : 1;
+    draw(); sync();
+  }
+  const { round, match_id: id } = snapshot;
+  queue = queue.then(async () => {
+    if (!snapshot || snapshot.round !== round) return;
+    try {
+      const reply = await api("POST", `/api/matches/${id}/actions`, { action, row: cell.row, column: cell.column });
+      if (snapshot && snapshot.round === round) { pending -= 1; if (pending === 0) setBoard(reply.board); accept(reply.snapshot); }
+    } catch (error) { pending = 0; say(error.message); if (snapshot && error.status) loadBoard(); }
+  });
+  pending += 1;
+}
+let pending = 0;
+const playable = () => board && snapshot && snapshot.status === "running" && board.status === "active";
+const at = (position) => board.cells[position.row * board.columns + position.column];
+function reveal(position) {
+  const cell = at(position);
+  if (cell.state === "revealed") { if (cell.adjacent_mines) send("chord", cell); }
+  else if (cell.state === "hidden") send("reveal", cell);
+}
+function secondary(position) {
+  const cell = at(position);
+  if (cell.state === "revealed") { if (cell.adjacent_mines) send("chord", cell); }
+  else send(cell.state === "flagged" ? "unflag" : "flag", cell);
+}
+
+// ---- board drawing ----
+const canvas = $("board"), context = canvas.getContext("2d");
+const THEMES = {
+  light: { raised: "#c0c0c0", light: "#ffffff", dark: "#808080", open: "#c0c0c0", mine: "#d4d0c8", hit: "#ff4040", wrong: "#f4b6b6", ink: "#000000",
+    numbers: ["", "#0000ff", "#008000", "#e00000", "#000080", "#800000", "#007a7a", "#000000", "#606060"] },
+  dark: { raised: "#4a4e57", light: "#6d727d", dark: "#17181b", open: "#25272b", mine: "#5a5d64", hit: "#d63a3a", wrong: "#6e3138", ink: "#f0f0f0",
+    numbers: ["", "#6da8ff", "#74d78c", "#ff7b7b", "#a99bff", "#ffa26b", "#5fd6d6", "#f2f2f2", "#b5b5b5"] },
+};
+const darkMode = matchMedia("(prefers-color-scheme: dark)");
+let zoom = 0, cellSize = 28, pressed = null;
+function setBoard(next) { board = next; layout(); sync(); }
+function layout() {
+  if (!board) return;
+  // Fit the width, but keep cells large enough for a finger; larger boards scroll.
+  const fit = Math.floor(($("boardScroll").clientWidth - 2) / board.columns);
+  const base = Math.max(touch ? 32 : 22, Math.min(40, fit));
+  cellSize = Math.max(14, Math.min(72, Math.round(base * 1.2 ** zoom)));
+  const ratio = devicePixelRatio || 1, width = board.columns * cellSize, height = board.rows * cellSize;
+  canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
+  canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  draw();
+}
+function draw() {
+  if (!board) return;
+  const colors = THEMES[darkMode.matches ? "dark" : "light"];
+  const exploded = board.status === "lost" ? board.cells.find((c) => c.state === "revealed" && c.terminal_has_mine) : null;
+  context.textAlign = "center"; context.textBaseline = "middle";
+  context.font = `bold ${Math.round(cellSize * 0.62)}px Consolas, Menlo, monospace`;
+  for (const cell of board.cells) drawCell(cell, colors, exploded);
+}
+function drawCell(cell, colors, exploded) {
+  const s = cellSize, x = cell.column * s, y = cell.row * s, lost = board.status === "lost";
+  const bomb = lost && cell.terminal_has_mine, wrong = lost && cell.state === "flagged" && !cell.terminal_has_mine;
+  const isPressed = pressed && pressed.row === cell.row && pressed.column === cell.column;
+  if (cell.state !== "revealed" && !bomb && !wrong && !isPressed) {
+    const edge = Math.max(2, Math.round(s * 0.1));
+    context.fillStyle = colors.dark; context.fillRect(x, y, s, s);
+    context.fillStyle = colors.light; context.beginPath();
+    context.moveTo(x, y); context.lineTo(x + s, y); context.lineTo(x + s - edge, y + edge);
+    context.lineTo(x + edge, y + s - edge); context.lineTo(x, y + s); context.fill();
+    context.fillStyle = colors.raised; context.fillRect(x + edge, y + edge, s - 2 * edge, s - 2 * edge);
+  } else {
+    context.fillStyle = colors.dark; context.fillRect(x, y, s, s);
+    context.fillStyle = cell === exploded ? colors.hit : wrong ? colors.wrong : bomb ? colors.mine : colors.open;
+    context.fillRect(x, y, s - 1, s - 1);
+  }
+  if (bomb || wrong) {
+    const cx = x + s / 2, cy = y + s / 2;
+    context.strokeStyle = context.fillStyle = "#000000"; context.lineWidth = Math.max(1, s * 0.07);
+    context.beginPath();
+    for (let i = 0; i < 4; i += 1) {
+      const dx = Math.cos(i * Math.PI / 4) * s * 0.34, dy = Math.sin(i * Math.PI / 4) * s * 0.34;
+      context.moveTo(cx - dx, cy - dy); context.lineTo(cx + dx, cy + dy);
+    }
+    context.stroke();
+    context.beginPath(); context.arc(cx, cy, s * 0.23, 0, 2 * Math.PI); context.fill();
+    if (wrong) {
+      context.strokeStyle = "#d00000"; context.lineWidth = Math.max(2, s * 0.1); context.beginPath();
+      context.moveTo(x + s * 0.2, y + s * 0.2); context.lineTo(x + s * 0.8, y + s * 0.8);
+      context.moveTo(x + s * 0.8, y + s * 0.2); context.lineTo(x + s * 0.2, y + s * 0.8); context.stroke();
+    }
+  } else if (cell.state === "flagged") {
+    context.fillStyle = colors.ink;
+    context.fillRect(x + s * 0.53, y + s * 0.22, s * 0.07, s * 0.5); context.fillRect(x + s * 0.32, y + s * 0.7, s * 0.42, s * 0.09);
+    context.fillStyle = "#d00000"; context.beginPath();
+    context.moveTo(x + s * 0.6, y + s * 0.2); context.lineTo(x + s * 0.6, y + s * 0.52); context.lineTo(x + s * 0.26, y + s * 0.36); context.fill();
+  } else if (cell.adjacent_mines) {
+    context.fillStyle = colors.numbers[cell.adjacent_mines];
+    context.fillText(cell.adjacent_mines, x + s / 2, y + s * 0.54);
+  }
+}
+darkMode.addEventListener("change", draw);
+new ResizeObserver(layout).observe($("boardScroll"));
+$("zoomIn").onclick = () => { zoom = Math.min(5, zoom + 1); layout(); };
+$("zoomOut").onclick = () => { zoom = Math.max(-4, zoom - 1); layout(); };
+$("flagMode").onclick = () => $("flagMode").setAttribute("aria-pressed", String($("flagMode").getAttribute("aria-pressed") !== "true"));
+
+// ---- board input ----
+let press = null;
+function locate(event) {
+  const box = canvas.getBoundingClientRect();
+  const row = Math.floor((event.clientY - box.top) / cellSize), column = Math.floor((event.clientX - box.left) / cellSize);
+  return row >= 0 && row < board.rows && column >= 0 && column < board.columns ? { row, column } : null;
+}
+function setPressed(position) { pressed = position; draw(); }
+function endPress() { if (press) clearTimeout(press.timer); press = null; setPressed(null); }
+const flagging = () => $("flagMode").getAttribute("aria-pressed") === "true";
+canvas.oncontextmenu = (event) => event.preventDefault();
+canvas.onpointerdown = (event) => {
+  if (!playable() || press) return;
+  const position = locate(event);
+  if (!position) return;
+  if (event.pointerType === "mouse") {
+    if (event.button === 2) secondary(position);
+    else if (event.button === 0) { press = { mouse: true }; canvas.setPointerCapture(event.pointerId); setPressed(position); }
+    return;
+  }
+  press = { id: event.pointerId, position, x: event.clientX, y: event.clientY };
+  press.timer = setTimeout(() => {  // A long press does what the current mode does not.
+    const target = position;
+    endPress();
+    if (!playable()) return;
+    if (navigator.vibrate) navigator.vibrate(20);
+    flagging() ? reveal(target) : secondary(target);
+  }, LONG_PRESS_MS);
+  setPressed(position);
+};
+canvas.onpointermove = (event) => {
+  if (!press) return;
+  if (press.mouse) { if (playable()) setPressed(locate(event)); }
+  else if (event.pointerId === press.id && Math.hypot(event.clientX - press.x, event.clientY - press.y) > SLOP) endPress();
+};
+canvas.onpointerup = (event) => {
+  if (!press || (!press.mouse && event.pointerId !== press.id) || (press.mouse && event.button !== 0)) return;
+  const byMouse = press.mouse;
+  const position = byMouse ? playable() && locate(event) : press.position;
+  endPress();
+  if (!position || !playable()) return;
+  if (flagging()) return secondary(position);
+  if (byMouse && at(position).state === "revealed") return;  // The mouse uses double or right click there.
+  reveal(position);
+};
+canvas.onpointercancel = endPress;  // The browser took over to scroll.
+canvas.ondblclick = (event) => { if (!playable() || touch) return; const position = locate(event); if (position && at(position).state === "revealed") reveal(position); };
+
+$("help").textContent = touch
+  ? "点按翻开，长按插旗；点已翻开的数字，旗数对上时展开周围。棋盘放不下时可以拖动。"
+  : "左键翻开，右键插旗；右键或双击数字，旗数对上时展开周围。";
+
+// ---- start ----
+(async () => {
+  try { info = await api("GET", "/api/info"); } catch (error) { say(error.message); }
+  if (!session.token) return show("enterView");
+  try { session.name = (await api("GET", "/api/me")).username; } catch (error) {
+    if (error.status !== 401) { say(error.message); show("enterView"); }
+    return;
+  }
+  await openInvitedRoom();
+})();
+</script>
+</body>
+</html>

@@ -21,6 +21,8 @@ _MIN_USERNAME = 3
 _MAX_USERNAME = 20
 _MIN_PASSWORD = 6
 _MAX_PASSWORD = 128
+_MAX_NICKNAME = 12
+_MAX_SESSIONS = 1000
 
 
 class AccountError(Exception):
@@ -74,6 +76,26 @@ class AccountStore:
             self._tokens[token] = username
             return token
 
+    def enter(self, nickname: str) -> tuple[str, str]:
+        """Admit a guest without an account; return a token and the name actually given.
+
+        A name that is in use gets a number, so every session is a separate player.
+        """
+        name = nickname.strip()
+        if not 1 <= len(name) <= _MAX_NICKNAME:
+            raise AccountError("invalid_nickname", f"昵称长度需在 1 到 {_MAX_NICKNAME} 个字符之间")
+        self._validate_characters(name, "昵称")
+        with self._lock:
+            if len(self._tokens) >= _MAX_SESSIONS:
+                raise AccountError("server_full", "服务器人数已满")
+            taken = {*self._tokens.values(), *self._accounts}
+            unique, number = name, 2
+            while unique in taken:
+                unique, number = f"{name}{number}", number + 1
+            token = secrets.token_urlsafe(_TOKEN_BYTES)
+            self._tokens[token] = unique
+            return token, unique
+
     def resolve_token(self, token: str) -> str | None:
         """Return the username for a token, or ``None`` if unknown."""
         with self._lock:
@@ -105,9 +127,13 @@ class AccountStore:
                 "invalid_username",
                 f"用户名长度需在 {_MIN_USERNAME} 到 {_MAX_USERNAME} 个字符之间",
             )
-        if not all(character.isalnum() or character in "_-" for character in cleaned):
-            raise AccountError("invalid_username", "用户名只能包含字母、数字、下划线或连字符")
+        AccountStore._validate_characters(cleaned, "用户名")
         return cleaned
+
+    @staticmethod
+    def _validate_characters(name: str, label: str) -> None:
+        if not all(character.isalnum() or character in "_-" for character in name):
+            raise AccountError("invalid_username", f"{label}只能包含文字、数字、下划线或连字符")
 
     @staticmethod
     def _validate_password(password: str) -> None:

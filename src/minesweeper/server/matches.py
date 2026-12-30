@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
+from minesweeper.ai import AGENT_LEVELS
 from minesweeper.core.difficulty import Difficulty
 from minesweeper.core.game import MinesweeperGame
 from minesweeper.core.models import (
@@ -37,6 +38,10 @@ _ACTION_TYPES: dict[str, ActionType] = {
     "chord": ActionType.CHORD,
 }
 _MAX_SEED = 2**31 - 1
+MAX_PLAYERS = 8
+MAX_MATCHES = 100
+MIN_AGENT_SPEED = 0.5
+MAX_AGENT_SPEED = 5.0
 
 
 class MatchStatus(Enum):
@@ -56,6 +61,14 @@ class MatchError(Exception):
         self.message = message
 
 
+@dataclass(frozen=True, slots=True)
+class AgentSeat:
+    """Settings of a player that the server plays."""
+
+    level: str
+    actions_per_second: float
+
+
 @dataclass(slots=True)
 class PlayerSession:
     """One player's authoritative game inside a match."""
@@ -65,6 +78,7 @@ class PlayerSession:
     game: MinesweeperGame
     finished_at: float | None = None
     outcome: GameStatus | None = None
+    agent: AgentSeat | None = None
 
     @property
     def safe_total(self) -> int:
@@ -95,6 +109,8 @@ class Match:
     created_at: float = 0.0
     started_at: float | None = None
     finished_at: float | None = None
+    # Counts starts and resets, so that work begun for an earlier round can be recognized.
+    round: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +122,7 @@ class RankEntry:
     status: GameStatus
     progress: float
     elapsed: float | None
+    is_agent: bool = False
 
 
 class MatchManager:
@@ -138,6 +155,8 @@ class MatchManager:
         if not self._in_bounds(difficulty, start):
             raise MatchError("invalid_start", "起始格超出棋盘范围")
         with self._lock:
+            if len(self._matches) >= MAX_MATCHES:
+                raise MatchError("too_many_matches", "房间数量已达上限")
             match_id = self._new_match_id()
             match = Match(
                 match_id=match_id,
@@ -167,14 +186,73 @@ class MatchManager:
     # -- lobby operations ----------------------------------------------------
 
     def join(self, match_id: str, username: str) -> PlayerSession:
-        """Join a lobby match. Rejected once the match has started."""
+        """Join a lobby match, or return to a match at any time."""
         with self._lock:
             match = self.get_match(match_id)
-            if match.status is not MatchStatus.LOBBY:
-                raise MatchError("match_already_started", "比赛已开始后不能加入")
             if username in match.players:
                 return match.players[username]
+            self._require_lobby(match)
             return self._add_player(match, username)
+
+    def add_agent(self, match_id: str, by_username: str, seat: AgentSeat) -> PlayerSession:
+        """Let the owner seat an agent before the match starts."""
+        if seat.level not in AGENT_LEVELS:
+            raise MatchError("invalid_agent", f"未知 AI 难度 {seat.level}")
+        if not MIN_AGENT_SPEED <= seat.actions_per_second <= MAX_AGENT_SPEED:
+            raise MatchError("invalid_agent", "AI 速度超出范围")
+        with self._lock:
+            match = self.get_match(match_id)
+            if by_username != match.owner:
+                raise MatchError("not_owner", "只有房主可以添加 AI")
+            self._require_lobby(match)
+            # The space keeps agent names apart from any name a person can choose.
+            base = name = f"{seat.level} AI"
+            number = 2
+            while name in match.players:
+                name, number = f"{base} {number}", number + 1
+            session = self._add_player(match, name)
+            session.agent = seat
+            return session
+
+    def remove_player(self, match_id: str, by_username: str, username: str) -> Match | None:
+        """Leave a match, or remove someone as its owner; return ``None`` if it closed.
+
+        The next person takes over from an owner who leaves. Without people the match closes.
+        """
+        with self._lock:
+            match = self.get_match(match_id)
+            if by_username not in {username, match.owner}:
+                raise MatchError("not_owner", "只有房主可以移除其他玩家")
+            if match.players.pop(username, None) is None:
+                raise MatchError("not_in_match", "该玩家不在比赛中")
+            people = [s for s in self._ordered_players(match) if s.agent is None]
+            if not people:
+                del self._matches[match_id]
+                return None
+            if username == match.owner:
+                match.owner = people[0].username
+            self._maybe_finish(match)
+            return match
+
+    def close(self, match_id: str) -> None:
+        """Discard a match, if it still exists."""
+        with self._lock:
+            self._matches.pop(match_id, None)
+
+    def agent_turn(self, match_id: str, round_number: int, username: str) -> PublicGameState | None:
+        """Return the board an agent should act on, or ``None`` once its game is over."""
+        with self._lock:
+            match = self._matches.get(match_id)
+            if (
+                match is None
+                or match.round != round_number
+                or match.status is not MatchStatus.RUNNING
+            ):
+                return None
+            session = match.players.get(username)
+            if session is None or session.finished_at is not None:
+                return None
+            return session.game.public_state()
 
     def start(self, match_id: str, by_username: str) -> Match:
         """Start the match: reveal the shared safe cell for every player."""
@@ -188,6 +266,7 @@ class MatchManager:
                 raise MatchError("no_players", "没有玩家无法开始")
 
             match.status = MatchStatus.RUNNING
+            match.round += 1
             match.started_at = self._clock()
             for session in self._ordered_players(match):
                 self._reveal_start(match, session)
@@ -201,6 +280,7 @@ class MatchManager:
             if by_username != match.owner:
                 raise MatchError("not_owner", "只有房主可以重置比赛")
             match.seed = self._seed_factory()
+            match.round += 1
             match.status = MatchStatus.LOBBY
             match.started_at = None
             match.finished_at = None
@@ -278,6 +358,7 @@ class MatchManager:
                     status=status,
                     progress=session.progress,
                     elapsed=self._elapsed(match, session),
+                    is_agent=session.agent is not None,
                 )
             )
         return entries
@@ -289,13 +370,20 @@ class MatchManager:
         return max(0.0, end - match.started_at)
 
     def _add_player(self, match: Match, username: str) -> PlayerSession:
+        if len(match.players) >= MAX_PLAYERS:
+            raise MatchError("match_full", f"房间最多 {MAX_PLAYERS} 名玩家")
         session = PlayerSession(
             username=username,
-            join_order=len(match.players),
+            join_order=1 + max((s.join_order for s in match.players.values()), default=-1),
             game=MinesweeperGame(match.difficulty, seed=match.seed),
         )
         match.players[username] = session
         return session
+
+    @staticmethod
+    def _require_lobby(match: Match) -> None:
+        if match.status is not MatchStatus.LOBBY:
+            raise MatchError("match_already_started", "比赛已开始后不能加入")
 
     def _reveal_start(self, match: Match, session: PlayerSession) -> None:
         action = Action(action_type=ActionType.REVEAL, position=match.start_position)

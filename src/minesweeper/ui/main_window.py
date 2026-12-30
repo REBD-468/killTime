@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from random import SystemRandom
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeyEvent
@@ -61,6 +61,10 @@ from minesweeper.ui.history_text import NEEDS_GUESS
 from minesweeper.ui.history_window import HistoryWindow
 from minesweeper.ui.themes import get_theme
 from minesweeper.ui.window_fit import fit_window
+
+if TYPE_CHECKING:
+    from minesweeper.client.host_window import HostWindow
+    from minesweeper.client.online_window import OnlineWindow
 
 AgentFactory = Callable[[], MinesweeperAgent]
 GameFactory = Callable[[Difficulty], MinesweeperGame]
@@ -142,6 +146,8 @@ class MainWindow(QMainWindow):
         self._history.save_failed.connect(self._report_save_failure)
         self._history_failure_shown = False
         self._history_window: HistoryWindow | None = None
+        self._host_window: HostWindow | None = None
+        self._online_window: OnlineWindow | None = None
         self._recorder = GameRecorder(Side.PLAYER)
 
         self._timer = QTimer(self)
@@ -269,6 +275,11 @@ class MainWindow(QMainWindow):
         return self._agent_panel
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._online_window is not None:
+            self._online_window.close()
+        if self._host_window is not None and not self._host_window.close():
+            event.ignore()  # The player chose to keep hosting.
+            return
         if self._battle_window is not None:
             self._battle_window.close()
         if self._history_window is not None:
@@ -384,6 +395,38 @@ class MainWindow(QMainWindow):
             self._history_window.refresh()
         self._history_window.show()
         self._history_window.activateWindow()
+
+    @property
+    def host_window(self) -> "HostWindow | None":
+        return self._host_window
+
+    @property
+    def online_window(self) -> "OnlineWindow | None":
+        return self._online_window
+
+    def open_host(self) -> None:
+        """Host games for the local network."""
+        # The server libraries load only when needed, so the game itself starts fast.
+        from minesweeper.client.host_window import HostWindow
+
+        self._pause_play()
+        if self._host_window is None or not self._host_window.isVisible():
+            self._host_window = HostWindow(open_client=self.open_online)
+        self._host_window.show()
+        self._host_window.activateWindow()
+
+    def open_online(self, url: str | None = None) -> None:
+        """Join a game on the local network; without an address, search for one."""
+        from minesweeper.client.arena_client import ArenaClient
+        from minesweeper.client.online_window import OnlineWindow
+
+        self._pause_play()
+        if self._online_window is None or not self._online_window.isVisible():
+            self._online_window = OnlineWindow(ArenaClient(url) if url else None)
+            if url is None:
+                self._online_window.search()
+        self._online_window.show()
+        self._online_window.activateWindow()
 
     def _pause_play(self) -> None:
         if self._watching_agent:
@@ -531,6 +574,10 @@ class MainWindow(QMainWindow):
                 lambda checked=False, selected=seconds: self.set_think_seconds(selected)
             )
             think_group.addAction(action)
+
+        network_menu = self.menuBar().addMenu("联机(&N)")
+        network_menu.addAction("创建局域网对战(&C)…", self.open_host)
+        network_menu.addAction("加入局域网对战(&J)…", lambda: self.open_online())
 
         settings_menu = self.menuBar().addMenu("设置(&S)")
         theme_group = QActionGroup(self)

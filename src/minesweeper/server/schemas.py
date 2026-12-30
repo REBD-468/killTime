@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Container
+
 from pydantic import BaseModel, Field
 
 from minesweeper.core.difficulty import Difficulty
 from minesweeper.core.models import ActionResult, PublicGameState
-from minesweeper.server.matches import Match, MatchManager, RankEntry
+from minesweeper.server.matches import Match, MatchManager, MatchStatus, RankEntry
 
 
 class RegisterRequest(BaseModel):
@@ -21,6 +23,25 @@ class LoginRequest(BaseModel):
 
     username: str
     password: str
+
+
+class EnterRequest(BaseModel):
+    """Guest entry payload."""
+
+    nickname: str
+
+
+class AddAgentRequest(BaseModel):
+    """Seat an agent in a lobby."""
+
+    level: str
+    actions_per_second: float = 1.0
+
+
+class ServerInfo(BaseModel):
+    """Addresses at which other devices can reach this server."""
+
+    urls: list[str]
 
 
 class TokenResponse(BaseModel):
@@ -106,9 +127,11 @@ class RankView(BaseModel):
     status: str
     progress: float
     elapsed: float | None
+    is_agent: bool
+    connected: bool
 
     @classmethod
-    def from_entry(cls, entry: RankEntry) -> RankView:
+    def from_entry(cls, entry: RankEntry, connected: Container[str]) -> RankView:
         """Build a rank view from a computed standing."""
         return cls(
             rank=entry.rank,
@@ -116,11 +139,16 @@ class RankView(BaseModel):
             status=entry.status.name.lower(),
             progress=round(entry.progress, 4),
             elapsed=None if entry.elapsed is None else round(entry.elapsed, 3),
+            is_agent=entry.is_agent,
+            connected=entry.is_agent or entry.username in connected,
         )
 
 
 class MatchSnapshot(BaseModel):
-    """Authoritative scoreboard broadcast to every player in a match."""
+    """Authoritative scoreboard broadcast to every player in a match.
+
+    The seed would give away every mine, so it stays ``None`` until the match has finished.
+    """
 
     match_id: str
     owner: str
@@ -128,12 +156,15 @@ class MatchSnapshot(BaseModel):
     rows: int
     columns: int
     mines: int
-    seed: int
+    seed: int | None
+    round: int
     player_count: int
     ranking: list[RankView]
 
     @classmethod
-    def from_match(cls, match: Match, manager: MatchManager) -> MatchSnapshot:
+    def from_match(
+        cls, match: Match, manager: MatchManager, connected: Container[str] = ()
+    ) -> MatchSnapshot:
         """Build a snapshot, computing authoritative ranking from the manager."""
         return cls(
             match_id=match.match_id,
@@ -142,9 +173,12 @@ class MatchSnapshot(BaseModel):
             rows=match.difficulty.rows,
             columns=match.difficulty.columns,
             mines=match.difficulty.mines,
-            seed=match.seed,
+            seed=match.seed if match.status is MatchStatus.FINISHED else None,
+            round=match.round,
             player_count=len(match.players),
-            ranking=[RankView.from_entry(entry) for entry in manager.ranking(match.match_id)],
+            ranking=[
+                RankView.from_entry(entry, connected) for entry in manager.ranking(match.match_id)
+            ],
         )
 
 

@@ -23,6 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     application = create_application()
     window = OnlineWindow(ArenaClient(args.server))
     window.show()
+    window.search()
     return application.exec()
 
 

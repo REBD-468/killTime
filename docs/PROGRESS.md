@@ -5,10 +5,10 @@
 ## 当前状态
 
 - **最后更新：** 2026-12-30，设备 `desktop-im0qv1d`（代码在 Linux 工作区开发测试后写回）
-- **进度：** M0～M9 已完成
-- **测试：** Python 3.12 和 3.13 下均为 414 passed（Linux offscreen）
-- **停在：** M9 回放与统计、屏幕适配与鼠标响应优化已实现，待 Windows 实机确认
-- **下一步：** 待用户确认：先做局域网对战的 B/S 方式与主程序入口，再做 M10 Windows 发布
+- **进度：** M0～M9 已完成，另完成 M4 Phase 4 局域网网页对战
+- **测试：** Python 3.12 和 3.13 下均为 443 passed（Linux offscreen）
+- **停在：** 局域网网页对战已实现，待 Windows 与真实手机确认
+- **下一步：** M10 Windows 发布（需要在 Windows 实机上打包和测试）
 
 ## 待验证
 
@@ -16,6 +16,11 @@
 - [ ] 在 Windows 上按 `TESTING.md` 第 16 节检查人机对战
 - [ ] 在 Windows 上按 `TESTING.md` 第 17 节检查历史、回放与统计
 - [ ] 在 Windows 上按 `TESTING.md` 第 18 节检查屏幕适配与鼠标响应
+- [ ] 按 `TESTING.md` 第 19 节用手机和电脑检查局域网对战
+
+## 注意
+
+- 2026-12-30 起依赖有新增，拉取后需重新运行 `python -m pip install -e ".[dev]"`。
 
 ## 设备备注
 

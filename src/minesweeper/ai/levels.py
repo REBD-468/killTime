@@ -1,9 +1,16 @@
 """Agents of increasing strength that always finish the game, guessing when they must."""
 
 import logging
+from collections.abc import Callable, Mapping
 from random import Random
+from types import MappingProxyType
 
-from minesweeper.ai.interface import AgentDecision, CancellationToken, GameInfo
+from minesweeper.ai.interface import (
+    AgentDecision,
+    CancellationToken,
+    GameInfo,
+    MinesweeperAgent,
+)
 from minesweeper.ai.logic_agent import (
     Deduction,
     certain_decision,
@@ -115,6 +122,17 @@ class ExpertAgent:
             {cell: "约束求解:所有可能布局中都是雷" for cell, risk in risks.items() if risk == 1},
         )
         return certain_decision(proven) or _lowest_risk(state, risks, "全局概率")
+
+
+# Opponents by display name. Each builder takes the thinking limit in seconds.
+AGENT_LEVELS: Mapping[str, Callable[[float], MinesweeperAgent]] = MappingProxyType(
+    {
+        "简单": lambda think_seconds: EasyAgent(),
+        "普通": lambda think_seconds: NormalAgent(),
+        "困难": lambda think_seconds: HardAgent(),
+        "专家": lambda think_seconds: ExpertAgent(time_limit=think_seconds),
+    }
+)
 
 
 def _random_reveal(state: PublicGameState, known: Deduction, random: Random) -> AgentDecision:
