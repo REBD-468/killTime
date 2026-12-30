@@ -7,9 +7,12 @@ board seed nor hidden mine positions, so an agent cannot reconstruct the answer 
 from dataclasses import dataclass
 from threading import Event
 from time import monotonic
-from typing import Protocol
+from typing import Final, Protocol
 
 from minesweeper.core import Action, PublicCell, PublicGameState
+
+# Increase when an agent plays differently, so that statistics can tell versions apart.
+AI_VERSION: Final = 1
 
 # The core already exposes an answer-free cell; agents share it instead of a parallel type.
 VisibleCell = PublicCell
@@ -29,12 +32,14 @@ class AgentDecision:
     """The next action and why it was chosen.
 
     No action ends the run. ``needs_guess`` then marks a normal outcome, where nothing more can
-    be proven, rather than a failure.
+    be proven, rather than a failure. ``guess`` marks an action that might hit a mine as far as
+    the agent can tell.
     """
 
     action: Action | None
     reason: str = ""
     needs_guess: bool = False
+    guess: bool = False
 
 
 class CancellationToken:

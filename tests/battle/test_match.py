@@ -1,20 +1,13 @@
-import json
-from pathlib import Path
-
 import pytest
 
-from minesweeper.ai import CancellationToken, ExpertAgent
 from minesweeper.battle import BattleConfig, BattleMatch, BattlePhase, BattleReason, Side
 from minesweeper.core import (
     BEGINNER,
     Action,
     ActionType,
     Difficulty,
-    GameStatus,
-    MinesweeperGame,
     Position,
 )
-from minesweeper.persistence import BattleLogStore
 
 
 class FakeClock:
@@ -166,53 +159,8 @@ def test_opening_that_solves_the_board_is_a_tie() -> None:
     assert match.result.reason is BattleReason.TIED
 
 
-def test_starting_twice_is_an_error_and_unfinished_battles_have_no_record() -> None:
+def test_starting_twice_is_an_error() -> None:
     match, _ = make_match()
-    with pytest.raises(RuntimeError):
-        match.to_record()
     match.begin()
     with pytest.raises(RuntimeError):
         match.begin()
-
-
-def test_saved_record_replays_to_the_same_result(tmp_path: Path) -> None:
-    match, clock = make_match(seed=5)
-    match.begin()
-    agent, token = ExpertAgent(), CancellationToken()
-    turn = 0
-    while match.phase is BattlePhase.RUNNING:
-        clock.now += 0.25
-        if turn % 3 == 0 and (cells := hidden_safe(match, Side.PLAYER)):
-            match.apply(Side.PLAYER, Action(ActionType.REVEAL, cells[-1]))
-        elif match.public_state(Side.AGENT).status is GameStatus.ACTIVE:
-            decision = agent.choose_action(match.public_state(Side.AGENT), token)
-            match.apply(Side.AGENT, decision.action)
-        match.update()
-        turn += 1
-
-    path = BattleLogStore(tmp_path).save(match.to_record())
-    record = json.loads(path.read_text(encoding="utf-8"))
-    board = record["board"]
-    assert record["rules_version"] == 1 and record["game_version"]
-    assert record["agent"] == {"name": "普通", "actions_per_second": 1.0, "think_seconds": 1.0}
-    times = [entry["elapsed"] for entry in record["actions"]]
-    assert times == sorted(times) and times[0] == 0.25
-
-    difficulty = Difficulty(board["rows"], board["columns"], board["mines"], board["name"])
-    for side in Side:
-        game = MinesweeperGame(difficulty, seed=board["seed"])
-        game.apply_action(Action(ActionType.REVEAL, Position(*board["start"])))
-        for entry in record["actions"]:
-            if entry["side"] == side.value:
-                position = Position(entry["row"], entry["column"])
-                result = game.apply_action(Action(ActionType[entry["type"].upper()], position))
-                assert result.status_after.name.lower() == entry["status"]
-        assert game.public_state() == match.public_state(side)
-
-
-def test_log_files_never_overwrite_each_other(tmp_path: Path) -> None:
-    store = BattleLogStore(tmp_path / "battles")
-    record = {"started_at": "2026-12-29T09:00:00+00:00"}
-    paths = {store.save(record) for _ in range(5)}
-    assert len(paths) == 5
-    assert all(path.name.startswith("20261229-090000-") for path in paths)

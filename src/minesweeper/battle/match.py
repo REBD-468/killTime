@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from time import perf_counter
 
 from minesweeper.battle.models import (
-    RULES_VERSION,
     BattleConfig,
     BattlePhase,
     BattleReason,
@@ -60,6 +59,10 @@ class BattleMatch:
     def actions(self) -> tuple[RecordedAction, ...]:
         return tuple(self._actions)
 
+    @property
+    def started_at(self) -> datetime | None:
+        return self._started_at
+
     def begin(self) -> None:
         """Open the shared safe start for both sides and start the clock."""
         if self._phase is not BattlePhase.READY:
@@ -84,7 +87,7 @@ class BattleMatch:
             self._resumed_at = self._clock()
             self._phase = BattlePhase.RUNNING
 
-    def apply(self, side: Side, action: Action) -> ActionResult:
+    def apply(self, side: Side, action: Action, *, guess: bool | None = None) -> ActionResult:
         """Apply an action to one side's own board, if the battle is still open."""
         self.update()
         game = self._games[side]
@@ -96,7 +99,7 @@ class BattleMatch:
         result = game.apply_action(action)
         if not result.accepted:
             return result
-        self._actions.append(RecordedAction(side, action, elapsed, result.status_after))
+        self._actions.append(RecordedAction(side, action, elapsed, result.status_after, guess))
         if result.status_after is GameStatus.LOST:
             self._finish_times[side] = elapsed
             self._finish(BattleResult(side.opponent, BattleReason.EXPLODED), elapsed)
@@ -142,54 +145,6 @@ class BattleMatch:
 
     def action_count(self, side: Side) -> int:
         return sum(entry.side is side for entry in self._actions)
-
-    def to_record(self) -> dict[str, object]:
-        """Describe a finished battle completely enough to replay it."""
-        if self._result is None or self._started_at is None:
-            raise RuntimeError("battle has not finished")
-        config, result = self._config, self._result
-        return {
-            "mode": "battle",
-            "rules_version": RULES_VERSION,
-            "started_at": self._started_at.isoformat(),
-            "board": {
-                "name": config.difficulty.name,
-                "rows": config.difficulty.rows,
-                "columns": config.difficulty.columns,
-                "mines": config.difficulty.mines,
-                "seed": config.seed,
-                "start": [config.start.row, config.start.column],
-            },
-            "agent": {
-                "name": config.agent_name,
-                "actions_per_second": config.agent_actions_per_second,
-                "think_seconds": config.agent_think_seconds,
-            },
-            "actions": [
-                {
-                    "side": entry.side.value,
-                    "type": entry.action.action_type.name.lower(),
-                    "row": entry.action.position.row,
-                    "column": entry.action.position.column,
-                    "elapsed": round(entry.elapsed, 6),
-                    "status": entry.status_after.name.lower(),
-                }
-                for entry in self._actions
-            ],
-            "result": {
-                "winner": None if result.winner is None else result.winner.value,
-                "reason": result.reason.value,
-                "sides": {
-                    side.value: {
-                        "elapsed": round(self.elapsed(side), 6),
-                        "progress": round(self.progress(side), 6),
-                        "actions": self.action_count(side),
-                        "status": self._games[side].status.name.lower(),
-                    }
-                    for side in Side
-                },
-            },
-        }
 
     def _now(self) -> float:
         if self._phase is not BattlePhase.RUNNING:

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
 )
@@ -42,6 +43,9 @@ class AgentPanel(QFrame):
         self._reason_label.setWordWrap(True)
         self._reason_label.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._reason_label.setFixedHeight(self.fontMetrics().lineSpacing() * 2 + 4)
+        for label in (self._status_label, self._action_label):
+            # Changing texts must not resize the window.
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._toggle_button = self._create_button("开始", "agentToggle")
         self._toggle_button.clicked.connect(self.toggle_requested)
         self._step_button = self._create_button("单步", "agentStep")

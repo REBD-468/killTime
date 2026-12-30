@@ -1,20 +1,16 @@
 """Window for racing an agent on an identical board."""
 
-import logging
 from collections.abc import Callable
 from random import SystemRandom
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeyEvent
+from PySide6.QtGui import QCloseEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QProgressBar,
     QPushButton,
-    QStackedLayout,
     QVBoxLayout,
     QWidget,
 )
@@ -35,12 +31,11 @@ from minesweeper.core import (
     Action,
     ActionResult,
     ActionType,
-    CellState,
     Difficulty,
     MinesweeperGame,
     Position,
 )
-from minesweeper.persistence import BattleLogStore
+from minesweeper.history import GameRecord, record_battle
 from minesweeper.ui.agent_controller import (
     AgentController,
     AgentRunState,
@@ -48,9 +43,9 @@ from minesweeper.ui.agent_controller import (
     ThreadedExecutor,
 )
 from minesweeper.ui.board_widget import BoardWidget
+from minesweeper.ui.side_panel import SidePanel, window_style
 from minesweeper.ui.themes import CLASSIC, Theme
-
-logger = logging.getLogger(__name__)
+from minesweeper.ui.window_fit import fit_window
 
 AgentBuilder = Callable[[float], MinesweeperAgent]
 
@@ -61,76 +56,6 @@ LEVELS: tuple[tuple[str, AgentBuilder], ...] = (
     ("专家", lambda think_seconds: ExpertAgent(time_limit=think_seconds)),
 )
 SPEEDS = (0.5, 1.0, 2.0, 3.0, 5.0)
-
-
-class SidePanel(QFrame):
-    """One contestant's clock, counters, progress, and board."""
-
-    def __init__(self, title: str, cover_text: str) -> None:
-        super().__init__()
-        self.setFrameStyle(QFrame.Shape.Panel | QFrame.Shadow.Sunken)
-        self._title = QLabel(title)
-        self._stats = QLabel()
-        self._progress = QProgressBar()
-        self._progress.setRange(0, 100)
-        self._cover = QLabel(cover_text)
-        self._cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._cover.setWordWrap(True)
-        self._container = QWidget()
-        self._stack = QStackedLayout(self._container)
-        self._stack.addWidget(self._cover)
-        self.board: BoardWidget | None = None
-
-        header = QHBoxLayout()
-        header.addWidget(self._title)
-        header.addStretch()
-        header.addWidget(self._stats)
-        layout = QVBoxLayout(self)
-        layout.addLayout(header)
-        layout.addWidget(self._progress)
-        layout.addWidget(self._container, alignment=Qt.AlignmentFlag.AlignCenter)
-        layout.addStretch()
-
-    @property
-    def covered(self) -> bool:
-        return self._stack.currentWidget() is self._cover
-
-    @property
-    def stats_text(self) -> str:
-        return self._stats.text()
-
-    @property
-    def progress_value(self) -> int:
-        return self._progress.value()
-
-    def set_title(self, title: str) -> None:
-        self._title.setText(title)
-
-    def set_board(self, board: BoardWidget) -> None:
-        if self.board is not None:
-            self._stack.removeWidget(self.board)
-            self.board.deleteLater()
-        self.board = board
-        self._stack.addWidget(board)
-        self._container.setFixedSize(board.size())
-
-    def set_covered(self, covered: bool, text: str = "") -> None:
-        if covered:
-            self._cover.setText(text)
-        assert self.board is not None
-        self._stack.setCurrentWidget(self._cover if covered else self.board)
-
-    def show_stats(self, seconds: float, progress: float, mines: int, actions: int) -> None:
-        self._stats.setText(f"雷 {mines}  步数 {actions}  {seconds:.1f} 秒")
-        # Rounding down keeps 100% for a finished board.
-        self._progress.setValue(int(progress * 100))
-
-    def set_theme(self, theme: Theme) -> None:
-        self._cover.setStyleSheet(
-            f"background: {theme.revealed}; color: {theme.text}; font: bold 16px;"
-        )
-        if self.board is not None:
-            self.board.set_theme(theme)
 
 
 class BattleWindow(QMainWindow):
@@ -146,7 +71,7 @@ class BattleWindow(QMainWindow):
         theme: Theme = CLASSIC,
         think_seconds: float = 1.0,
         play_sound: Callable[[str], None] = lambda event: None,
-        log_store: BattleLogStore | None = None,
+        save_record: Callable[[GameRecord], None] = lambda record: None,
         executor: DecisionExecutor | None = None,
         seed_factory: Callable[[], int] | None = None,
         parent: QWidget | None = None,
@@ -157,7 +82,7 @@ class BattleWindow(QMainWindow):
         self._theme = theme
         self._think_seconds = think_seconds
         self._play_sound = play_sound
-        self._log_store = log_store or BattleLogStore()
+        self._save_record = save_record
         self._seed_factory = seed_factory or (lambda: SystemRandom().getrandbits(32))
         self._match: BattleMatch | None = None
         self._countdown = 0
@@ -224,17 +149,17 @@ class BattleWindow(QMainWindow):
             controls.addWidget(button)
         controls.addStretch()
         controls.addWidget(self._score_label)
-        boards = QHBoxLayout()
-        boards.addWidget(self._player_panel)
-        boards.addWidget(self._agent_panel)
+        self._boards_layout = QHBoxLayout()
+        self._boards_layout.addWidget(self._player_panel, 1)
+        self._boards_layout.addWidget(self._agent_panel, 1)
 
         self._central = QWidget()
-        self._central.setObjectName("battlePanel")
+        self._central.setObjectName("windowPanel")
         layout = QVBoxLayout(self._central)
         layout.addLayout(settings)
         layout.addLayout(controls)
         layout.addWidget(self._status_label)
-        layout.addLayout(boards)
+        layout.addLayout(self._boards_layout, 1)
         self.setCentralWidget(self._central)
         self._show_score()
         self._show_setup()
@@ -287,19 +212,7 @@ class BattleWindow(QMainWindow):
 
     def set_theme(self, theme: Theme) -> None:
         self._theme = theme
-        disabled = theme.dark_border if theme.name == CLASSIC.name else theme.light_border
-        self._central.setStyleSheet(
-            f"#battlePanel {{ background: {theme.panel}; }}"
-            f"QLabel {{ color: {theme.text}; }}"
-            f"#battleStatus {{ font: bold 18px; }}"
-            f"QPushButton, QComboBox {{ background: {theme.raised}; color: {theme.text}; "
-            f"border: 1px solid {theme.dark_border}; padding: 4px 8px; }}"
-            f"QPushButton:disabled, QComboBox:disabled {{ color: {disabled}; }}"
-            f"QComboBox QAbstractItemView {{ background: {theme.raised}; color: {theme.text}; }}"
-            f"QProgressBar {{ color: {theme.text}; background: {theme.revealed}; "
-            f"border: 1px solid {theme.dark_border}; text-align: center; }}"
-            f"QProgressBar::chunk {{ background: {theme.accent}; }}"
-        )
+        self._central.setStyleSheet(window_style(theme) + "#battleStatus { font: bold 18px; }")
         self._player_panel.set_theme(theme)
         self._agent_panel.set_theme(theme)
 
@@ -385,7 +298,9 @@ class BattleWindow(QMainWindow):
         return self._match
 
     def _apply_agent_action(self, action: Action) -> ActionResult:
-        return self._require_match().apply(Side.AGENT, action)
+        decision = self._controller.current_decision
+        guess = decision is not None and decision.guess
+        return self._require_match().apply(Side.AGENT, action, guess=guess)
 
     def _handle_agent_state(self, state: AgentRunState) -> None:
         if self._match is None:
@@ -401,8 +316,9 @@ class BattleWindow(QMainWindow):
     def _toggle_flag(self, position: Position) -> None:
         if self._match is None:
             return
-        state = self._match.public_state(Side.PLAYER).cell_at(position).state
-        kind = ActionType.UNFLAG if state is CellState.FLAGGED else ActionType.FLAG
+        board = self._player_panel.board
+        flagged = board is not None and board.cell_state(position) == "flagged"
+        kind = ActionType.UNFLAG if flagged else ActionType.FLAG
         self._play(Action(kind, position), "flag")
 
     def _chord(self, position: Position) -> None:
@@ -448,11 +364,7 @@ class BattleWindow(QMainWindow):
         self._status_label.setText(self._describe(result, match))
         self._show_score()
         self._sync_controls()
-        try:
-            self._log_store.save(match.to_record())
-        except OSError:
-            logger.exception("Could not save the battle log")
-            self._status_label.setText(f"{self._status_label.text()} (对战日志保存失败)")
+        self._save_record(record_battle(match))
 
     @staticmethod
     def _describe(result: BattleResult, match: BattleMatch) -> str:
@@ -478,19 +390,13 @@ class BattleWindow(QMainWindow):
             return
         self._match = None
         difficulty = self._difficulty_box.currentData()
-        player_size, agent_size = self._cell_sizes(difficulty)
         blank = MinesweeperGame(difficulty).public_state()
-        for panel, size in ((self._player_panel, player_size), (self._agent_panel, agent_size)):
-            if (
-                panel.board is None
-                or (panel.board.rows, panel.board.columns) != (difficulty.rows, difficulty.columns)
-                or panel.board.cell_size != size
+        for panel in (self._player_panel, self._agent_panel):
+            if panel.board is None or (panel.board.rows, panel.board.columns) != (
+                difficulty.rows,
+                difficulty.columns,
             ):
-                panel.set_board(
-                    BoardWidget(
-                        difficulty.rows, difficulty.columns, theme=self._theme, cell_size=size
-                    )
-                )
+                panel.set_board(BoardWidget(difficulty.rows, difficulty.columns, theme=self._theme))
                 assert panel.board is not None
                 if panel is self._player_panel:
                     panel.board.reveal_requested.connect(self._reveal)
@@ -558,17 +464,6 @@ class BattleWindow(QMainWindow):
         self._pause_button.setText("继续" if phase is BattlePhase.PAUSED else "暂停")
         self._surrender_button.setEnabled(active)
 
-    @staticmethod
-    def _cell_sizes(difficulty: Difficulty) -> tuple[int, int]:
-        """Shrink the agent's board first so that both fit side by side on the screen."""
-        full = BoardWidget.CELL_SIZE
-        screen = QGuiApplication.primaryScreen()
-        available = screen.availableGeometry().width() - 100 if screen else 1200
-        for player, agent in ((full, full), (full, 20), (full, 14), (24, 14), (20, 12)):
-            if (player + agent) * difficulty.columns <= available:
-                return player, agent
-        return 20, 12
-
     def _create_box(self, object_name: str) -> QComboBox:
         box = QComboBox()
         box.setObjectName(object_name)
@@ -584,8 +479,9 @@ class BattleWindow(QMainWindow):
         return button
 
     def _fit_to_contents(self) -> None:
-        layout = self._central.layout()
-        if layout is not None:
-            layout.activate()
-        self._central.adjustSize()
-        self.setFixedSize(self._central.sizeHint())
+        boards = [self._player_panel.board, self._agent_panel.board]
+        # The agent's board is hidden while playing, so the player's gets the space.
+        fit_window(self, [board for board in boards if board], shrink_second=True)
+        for index, board in enumerate(boards):
+            if board is not None:
+                self._boards_layout.setStretch(index, board.sizeHint().width())

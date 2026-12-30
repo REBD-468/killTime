@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from pathlib import Path
 
+from cells import click
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QSpinBox
@@ -91,7 +92,7 @@ def test_pause_hides_board_stops_time_and_blocks_actions(application, tmp_path: 
         notifier=RecordingNotifier(),
     )
     window.show()
-    QTest.mouseClick(window.board.button_at(Position(0, 0)), Qt.MouseButton.LeftButton)
+    click(window.board, Position(0, 0))
     assert window.game.status is GameStatus.ACTIVE
 
     window.toggle_pause()

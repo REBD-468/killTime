@@ -4,6 +4,7 @@ from threading import get_ident
 from time import monotonic, sleep
 
 import pytest
+from cells import RIGHT, click
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
@@ -258,9 +259,8 @@ def test_agent_win_does_not_become_a_player_record(window: MainWindow) -> None:
 def test_watch_mode_blocks_player_input(window: MainWindow) -> None:
     window.set_watching_agent(True)
     before = window.game.public_state()
-    button = window.board.button_at(Position(0, 0))
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    QTest.mouseClick(button, Qt.MouseButton.RightButton)
+    click(window.board, Position(0, 0))
+    click(window.board, Position(0, 0), RIGHT)
     assert window.game.public_state() == before
 
 
@@ -310,12 +310,10 @@ def test_logic_agent_shows_its_rule_and_target(window: MainWindow) -> None:
     window.agent_controller.step()
     target = Position(4, 4)
     assert window.board.highlighted == target
-    assert window.board.HIGHLIGHT_COLOR in window.board.button_at(target).styleSheet()
     assert window.agent_panel.reason_text.startswith("开局")
 
     window.agent_controller.step()
     assert window.board.highlighted != target
-    assert window.board.HIGHLIGHT_COLOR not in window.board.button_at(target).styleSheet()
     assert "规则" in window.agent_panel.reason_text
 
     window.reset_game()

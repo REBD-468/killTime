@@ -126,7 +126,9 @@ def _random_reveal(state: PublicGameState, known: Deduction, random: Random) -> 
     ]
     if not candidates:
         return AgentDecision(None, "没有可翻开的格子")
-    return AgentDecision(Action(ActionType.REVEAL, random.choice(candidates)), "猜测:随机选择")
+    return AgentDecision(
+        Action(ActionType.REVEAL, random.choice(candidates)), "猜测:随机选择", guess=True
+    )
 
 
 def _lowest_risk(
@@ -142,4 +144,4 @@ def _lowest_risk(
 
     position = min(risks, key=preference)
     reason = f"猜测:{method}风险 {risks[position]:.1%},为当前最低"
-    return AgentDecision(Action(ActionType.REVEAL, position), reason)
+    return AgentDecision(Action(ActionType.REVEAL, position), reason, guess=True)

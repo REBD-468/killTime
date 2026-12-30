@@ -40,6 +40,7 @@ from minesweeper.client.arena_client import (
 )
 from minesweeper.core.models import ActionType, Position
 from minesweeper.ui.board_widget import BoardWidget
+from minesweeper.ui.window_fit import fit_window
 
 _ACTION_NAMES = {
     ActionType.REVEAL: "reveal",
@@ -380,6 +381,7 @@ class OnlineWindow(QMainWindow):
         )
         self._board_layout.addWidget(board)
         self._board = board
+        fit_window(self, [board])
 
     def _send_action(self, action_type: ActionType, position: Position) -> None:
         if self._match_id is None:

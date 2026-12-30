@@ -25,4 +25,6 @@ class RandomAgent:
         ]
         if not hidden:
             return AgentDecision(None, "没有可翻开的格子")
-        return AgentDecision(Action(ActionType.REVEAL, self._random.choice(hidden)), "随机选择")
+        return AgentDecision(
+            Action(ActionType.REVEAL, self._random.choice(hidden)), "随机选择", guess=True
+        )

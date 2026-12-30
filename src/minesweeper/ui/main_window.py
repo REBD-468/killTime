@@ -1,9 +1,10 @@
 """Main application window and desktop game controller."""
 
 from collections.abc import Callable, Mapping
+from random import SystemRandom
 from typing import Protocol
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -29,6 +30,7 @@ from minesweeper.ai import (
     RandomAgent,
 )
 from minesweeper.audio import QtSoundPlayer, SoundPlayer
+from minesweeper.battle import Side
 from minesweeper.core import (
     BEGINNER,
     EXPERT,
@@ -36,12 +38,12 @@ from minesweeper.core import (
     Action,
     ActionResult,
     ActionType,
-    CellState,
     Difficulty,
     GameStatus,
     MinesweeperGame,
     Position,
 )
+from minesweeper.history import AgentInfo, GameRecorder
 from minesweeper.persistence import AppRepository, AppSettings, JsonAppRepository
 from minesweeper.ui.agent_controller import (
     AgentController,
@@ -54,12 +56,21 @@ from minesweeper.ui.agent_panel import AgentPanel
 from minesweeper.ui.battle_window import BattleWindow
 from minesweeper.ui.board_widget import BoardWidget
 from minesweeper.ui.custom_difficulty_dialog import CustomDifficultyDialog
+from minesweeper.ui.history_service import HistoryService
+from minesweeper.ui.history_text import NEEDS_GUESS
+from minesweeper.ui.history_window import HistoryWindow
 from minesweeper.ui.themes import get_theme
+from minesweeper.ui.window_fit import fit_window
 
 AgentFactory = Callable[[], MinesweeperAgent]
 GameFactory = Callable[[Difficulty], MinesweeperGame]
 THINK_SECONDS = (0.2, 1.0, 3.0)
 DialogFactory = Callable[[Difficulty, QWidget], CustomDifficultyDialog]
+
+
+def new_game(difficulty: Difficulty) -> MinesweeperGame:
+    """Create a random game whose seed is known, so that it can be replayed."""
+    return MinesweeperGame(difficulty, seed=SystemRandom().getrandbits(32))
 
 
 class NotificationSink(Protocol):
@@ -100,6 +111,7 @@ class MainWindow(QMainWindow):
         dialog_factory: DialogFactory | None = None,
         agent_factory: AgentFactory | None = None,
         agent_executor: DecisionExecutor | None = None,
+        history: HistoryService | None = None,
     ) -> None:
         super().__init__()
         self.setObjectName("mainWindow")
@@ -109,7 +121,7 @@ class MainWindow(QMainWindow):
         self._difficulty = difficulty or stored.difficulty
         self._theme = get_theme(stored.theme)
         self._sound_enabled = stored.sound_enabled
-        self._game_factory = game_factory or MinesweeperGame
+        self._game_factory = game_factory or new_game
         self._sound_player = sound_player or QtSoundPlayer(self)
         self._notifier = notifier or QtNotificationSink()
         self._dialog_factory = dialog_factory or CustomDifficultyDialog
@@ -120,9 +132,17 @@ class MainWindow(QMainWindow):
         self._terminal_handled = False
         self._animation_step = 0
         self._watching_agent = False
+        self._chosen_cell_size: int | None = None
+        self._fitted_size = QSize()
+        self._fitted_cell_size = BoardWidget.CELL_SIZE
         self._agent_factory: AgentFactory = agent_factory or LogicAgent
         self._think_seconds = 1.0
         self._battle_window: BattleWindow | None = None
+        self._history = history or HistoryService(parent=self)
+        self._history.save_failed.connect(self._report_save_failure)
+        self._history_failure_shown = False
+        self._history_window: HistoryWindow | None = None
+        self._recorder = GameRecorder(Side.PLAYER)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -176,7 +196,7 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(8, 8, 8, 8)
         root_layout.setSpacing(7)
         root_layout.addWidget(self._status_panel)
-        root_layout.addWidget(self._board_container, alignment=Qt.AlignmentFlag.AlignCenter)
+        root_layout.addWidget(self._board_container, 1)
         root_layout.addWidget(self._agent_panel)
         self.setCentralWidget(self._central)
 
@@ -251,8 +271,11 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._battle_window is not None:
             self._battle_window.close()
+        if self._history_window is not None:
+            self._history_window.close()
         self._agent_controller.stop()
         self._threaded_executor.wait(1000)
+        self._history.wait(5000)
         super().closeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -275,6 +298,7 @@ class MainWindow(QMainWindow):
         self._exploded = None
         self._paused = False
         self._terminal_handled = False
+        self._start_recording()
         self._game = self._game_factory(self._difficulty)
         self._board_stack.setCurrentWidget(self._board)
         self._sync_view()
@@ -289,9 +313,11 @@ class MainWindow(QMainWindow):
         self._exploded = None
         self._paused = False
         self._terminal_handled = False
+        self._start_recording()
         self._game = self._game_factory(difficulty)
 
         old_board = self._board
+        self._remember_scale()
         self._board = self._create_board(difficulty)
         self._board_stack.replaceWidget(old_board, self._board)
         self._board_stack.setCurrentWidget(self._board)
@@ -312,6 +338,7 @@ class MainWindow(QMainWindow):
         """Enter or leave watch mode, always with a fresh game."""
         if enabled == self._watching_agent:
             return
+        self._remember_scale()
         self._watching_agent = enabled
         self._watch_action.setChecked(enabled)
         self._agent_panel.setVisible(enabled)
@@ -330,10 +357,7 @@ class MainWindow(QMainWindow):
 
     def open_battle(self) -> None:
         """Show the battle window, pausing whatever is being played here."""
-        if self._watching_agent:
-            self._agent_controller.pause()
-        elif not self._paused:
-            self.toggle_pause()
+        self._pause_play()
         if self._battle_window is None or not self._battle_window.isVisible():
             if self._battle_window is not None:
                 self._battle_window.deleteLater()
@@ -342,9 +366,30 @@ class MainWindow(QMainWindow):
                 theme=self._theme,
                 think_seconds=self._think_seconds,
                 play_sound=self._play_sound,
+                save_record=self._history.save,
             )
         self._battle_window.show()
         self._battle_window.activateWindow()
+
+    @property
+    def history_window(self) -> HistoryWindow | None:
+        return self._history_window
+
+    def open_history(self) -> None:
+        """Show past games, pausing whatever is being played here."""
+        self._pause_play()
+        if self._history_window is None:
+            self._history_window = HistoryWindow(self._history, theme=self._theme)
+        else:
+            self._history_window.refresh()
+        self._history_window.show()
+        self._history_window.activateWindow()
+
+    def _pause_play(self) -> None:
+        if self._watching_agent:
+            self._agent_controller.pause()
+        elif not self._paused:
+            self.toggle_pause()
 
     def set_think_seconds(self, seconds: float) -> None:
         """Limit how long the expert agent may think per move, from the next game on."""
@@ -367,8 +412,10 @@ class MainWindow(QMainWindow):
         self._paused = not self._paused
         if self._paused:
             self._timer.stop()
+            self._recorder.pause()
             self._board_stack.setCurrentWidget(self._pause_label)
         else:
+            self._recorder.resume()
             self._board_stack.setCurrentWidget(self._board)
             if self._elapsed_seconds < 999:
                 self._timer.start()
@@ -445,6 +492,7 @@ class MainWindow(QMainWindow):
         self._difficulty_actions["custom"] = custom_action
         game_menu.addSeparator()
         game_menu.addAction("最佳成绩(&T)…", self.show_best_times)
+        game_menu.addAction("历史与统计(&H)…", self.open_history)
 
         agent_menu = self.menuBar().addMenu("AI(&A)")
         agent_menu.addAction("人机对战(&B)…", self.open_battle)
@@ -509,21 +557,21 @@ class MainWindow(QMainWindow):
         result = self._game.apply_action(Action(ActionType.REVEAL, position))
         if result.accepted and was_ready and result.status_after is GameStatus.ACTIVE:
             self._timer.start()
-        self._handle_result(result.accepted, result.exploded, "reveal")
+        self._handle_result(result, "reveal")
 
     def _toggle_flag(self, position: Position) -> None:
         if self._paused or self._watching_agent:
             return
-        state = self._game.public_state().cell_at(position).state
-        action_type = ActionType.UNFLAG if state is CellState.FLAGGED else ActionType.FLAG
+        flagged = self._board.cell_state(position) == "flagged"
+        action_type = ActionType.UNFLAG if flagged else ActionType.FLAG
         result = self._game.apply_action(Action(action_type, position))
-        self._handle_result(result.accepted, result.exploded, "flag")
+        self._handle_result(result, "flag")
 
     def _chord(self, position: Position) -> None:
         if self._paused or self._watching_agent:
             return
         result = self._game.apply_action(Action(ActionType.CHORD, position))
-        self._handle_result(result.accepted, result.exploded, "reveal")
+        self._handle_result(result, "reveal")
 
     def _toggle_agent(self) -> None:
         if self._agent_controller.state is AgentRunState.RUNNING:
@@ -536,7 +584,12 @@ class MainWindow(QMainWindow):
     def _apply_agent_action(self, action: Action) -> ActionResult:
         result = self._game.apply_action(action)
         flagging = action.action_type in {ActionType.FLAG, ActionType.UNFLAG}
-        self._handle_result(result.accepted, result.exploded, "flag" if flagging else "reveal")
+        decision = self._agent_controller.current_decision
+        self._handle_result(
+            result,
+            "flag" if flagging else "reveal",
+            guess=decision is not None and decision.guess,
+        )
         self._sync_agent_clock()
         return result
 
@@ -573,6 +626,8 @@ class MainWindow(QMainWindow):
         if state is AgentRunState.IDLE:
             self._agent_panel.show_action("尚未行动")
             self._board.set_highlight(None)
+        elif state is AgentRunState.NEEDS_GUESS and self._game.status is GameStatus.ACTIVE:
+            self._save_to_history(NEEDS_GUESS)
         self._sync_agent_clock()
         self._sync_pause_action()
 
@@ -580,6 +635,10 @@ class MainWindow(QMainWindow):
         """Count time only while the agent is actually running."""
         if not self._watching_agent:
             return
+        if self._agent_controller.state is AgentRunState.RUNNING:
+            self._recorder.resume()
+        else:
+            self._recorder.pause()
         counting = (
             self._agent_controller.state is AgentRunState.RUNNING
             and self._game.status is GameStatus.ACTIVE
@@ -590,11 +649,14 @@ class MainWindow(QMainWindow):
         elif not self._timer.isActive():
             self._timer.start()
 
-    def _handle_result(self, accepted: bool, exploded: Position | None, sound: str) -> None:
-        if not accepted:
+    def _handle_result(
+        self, result: ActionResult, sound: str, *, guess: bool | None = None
+    ) -> None:
+        if not result.accepted:
             return
-        if exploded is not None:
-            self._exploded = exploded
+        self._recorder.add(result.action, result.status_after, guess)
+        if result.exploded is not None:
+            self._exploded = result.exploded
         terminal = self._game.status in {GameStatus.WON, GameStatus.LOST}
         if terminal:
             self._timer.stop()
@@ -606,7 +668,30 @@ class MainWindow(QMainWindow):
             self._terminal_handled = True
             self._handle_terminal_state()
 
+    def _start_recording(self) -> None:
+        self._recorder = GameRecorder(Side.AGENT if self._watching_agent else Side.PLAYER)
+
+    def _save_to_history(self, reason: str) -> None:
+        if self._game.seed is None:  # Such a game could not be replayed.
+            return
+        agent = self._agent_controller.agent if self._watching_agent else None
+        info = None
+        if agent is not None:
+            info = AgentInfo(
+                name=agent.name.removesuffix(" AI"),
+                actions_per_second=round(1000 / max(1, self._agent_controller.interval_ms), 3),
+                think_seconds=self._think_seconds if isinstance(agent, ExpertAgent) else None,
+            )
+        self._history.save(self._recorder.finish(self._game, reason, info))
+
+    def _report_save_failure(self, message: str) -> None:
+        """Tell the player once; the games themselves are unaffected."""
+        if not self._history_failure_shown:
+            self._history_failure_shown = True
+            self._notifier.show_result(self, "历史记录", message)
+
     def _handle_terminal_state(self) -> None:
+        self._save_to_history("completed" if self._game.status is GameStatus.WON else "exploded")
         if self._watching_agent:
             # The panel reports the result; agent games never count as the player's record.
             won = self._game.status is GameStatus.WON
@@ -676,6 +761,8 @@ class MainWindow(QMainWindow):
         self._agent_panel.set_theme(theme)
         if self._battle_window is not None:
             self._battle_window.set_theme(theme)
+        if self._history_window is not None:
+            self._history_window.set_theme(theme)
         for name, action in self._theme_actions.items():
             action.setChecked(name == theme.name)
 
@@ -715,8 +802,15 @@ class MainWindow(QMainWindow):
             return f"-{min(99, abs(value)):02d}"
         return f"{min(999, max(0, value)):03d}"
 
+    def _remember_scale(self) -> None:
+        """Keep the cell size that the player chose by resizing the window."""
+        if self.isMaximized() or self.size() == self._fitted_size:
+            return
+        # Ignore the pixel or so that a changing label can add to the window.
+        if abs(self._board.cell_size - self._fitted_cell_size) > 1:
+            self._chosen_cell_size = self._board.cell_size
+
     def _fit_to_contents(self) -> None:
-        self._board_container.setFixedSize(self._board.size())
-        self._central.adjustSize()
-        self.adjustSize()
-        self.setFixedSize(self.sizeHint())
+        fit_window(self, [self._board], cell_size=self._chosen_cell_size)
+        self._fitted_size = self.size()
+        self._fitted_cell_size = self._board.preferred_cell_size

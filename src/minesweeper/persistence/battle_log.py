@@ -1,26 +1,29 @@
-"""One JSON file per finished battle."""
+"""Game records kept as one JSON file each.
+
+Used for battles logged before the history database existed, and for records that the database
+could not take.
+"""
 
 from collections.abc import Mapping
 from pathlib import Path
 from uuid import uuid4
 
-from minesweeper import __version__
 from minesweeper.persistence.atomic import write_json_atomically
-from minesweeper.persistence.repository import application_data_directory
-
-BATTLE_LOG_SCHEMA_VERSION = 1
 
 
 class BattleLogStore:
-    """Append-only directory of battle records."""
+    """Directory of game record files."""
 
-    def __init__(self, directory: Path | None = None) -> None:
-        self.directory = directory or application_data_directory() / "battles"
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
 
     def save(self, record: Mapping[str, object]) -> Path:
         """Write a record under a unique name that sorts by start time."""
         stamp = str(record["started_at"])[:19].replace("-", "").replace(":", "").replace("T", "-")
         path = self.directory / f"{stamp}-{uuid4().hex[:8]}.json"
-        header = {"schema_version": BATTLE_LOG_SCHEMA_VERSION, "game_version": __version__}
-        write_json_atomically(path, header | dict(record))
+        write_json_atomically(path, record)
         return path
+
+    def paths(self) -> list[Path]:
+        """List the stored files in start order."""
+        return sorted(self.directory.glob("*.json"))

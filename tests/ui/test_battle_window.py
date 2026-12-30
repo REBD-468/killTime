@@ -1,14 +1,15 @@
-import json
 from pathlib import Path
 
 import pytest
+from cells import click
 from PySide6.QtCore import QElapsedTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QPushButton
 
 from minesweeper.battle import BattlePhase, Side
 from minesweeper.core import BEGINNER, EXPERT, CellState, Difficulty, GameStatus, Position
-from minesweeper.persistence import BattleLogStore, JsonAppRepository
+from minesweeper.history import GameRecord, verify_record
+from minesweeper.persistence import JsonAppRepository
 from minesweeper.ui.agent_controller import AgentRunState, InlineExecutor
 from minesweeper.ui.battle_window import BattleWindow
 from minesweeper.ui.main_window import MainWindow
@@ -16,10 +17,15 @@ from minesweeper.ui.themes import DARK
 
 
 @pytest.fixture
-def window(application, tmp_path: Path) -> BattleWindow:
+def records() -> list[GameRecord]:
+    return []
+
+
+@pytest.fixture
+def window(application, records: list[GameRecord]) -> BattleWindow:
     window = BattleWindow(
         BEGINNER,
-        log_store=BattleLogStore(tmp_path / "battles"),
+        save_record=records.append,
         executor=InlineExecutor(),
         seed_factory=lambda: 1,
     )
@@ -50,10 +56,6 @@ def wait_until(condition, timeout_ms: int = 5000) -> None:
         QTest.qWait(5)
 
 
-def logs(tmp_path: Path) -> list[dict]:
-    return [json.loads(p.read_text("utf-8")) for p in (tmp_path / "battles").glob("*.json")]
-
-
 def test_countdown_locks_settings_and_blocks_play(window: BattleWindow) -> None:
     QTest.mouseClick(window.findChild(QPushButton, "battleStart"), Qt.MouseButton.LeftButton)
     assert window.status_text == "准备 3"
@@ -76,17 +78,19 @@ def test_countdown_locks_settings_and_blocks_play(window: BattleWindow) -> None:
     assert window.controller.action_count == 0
 
 
-def test_agent_board_is_hidden_until_the_battle_ends(window: BattleWindow, tmp_path: Path) -> None:
+def test_agent_board_is_hidden_until_the_battle_ends(
+    window: BattleWindow, records: list[GameRecord]
+) -> None:
     begin(window)
     assert window.agent_panel.covered and not window.player_panel.covered
     window.surrender()
     assert not window.agent_panel.covered
     assert window.status_text == "AI 获胜:你放弃了本局"
     assert window.score_text == "比分  你 0 : 1 AI  平局 0"
-    assert logs(tmp_path)[0]["result"]["reason"] == "surrendered"
+    assert records[0].reason == "surrendered"
 
 
-def test_player_wins_by_finishing_first(window: BattleWindow, tmp_path: Path) -> None:
+def test_player_wins_by_finishing_first(window: BattleWindow, records: list[GameRecord]) -> None:
     begin(window)
     finish(window)
     wait_until(lambda: window.match.phase is BattlePhase.FINISHED)
@@ -94,17 +98,17 @@ def test_player_wins_by_finishing_first(window: BattleWindow, tmp_path: Path) ->
     assert window.score_text == "比分  你 1 : 0 AI  平局 0"
     assert window.player_panel.progress_value == 100
     assert window.controller.state is AgentRunState.IDLE
-    record = logs(tmp_path)[0]
-    assert record["result"]["winner"] == "player"
-    assert record["board"]["seed"] == 1
+    assert records[0].winner is Side.PLAYER
+    assert records[0].seed == 1
+    verify_record(records[0])
 
 
 def test_player_mine_ends_the_battle(window: BattleWindow) -> None:
     begin(window)
     mine = min(window.match._games[Side.PLAYER]._mine_positions)
-    QTest.mouseClick(window.player_panel.board.button_at(mine), Qt.MouseButton.LeftButton)
+    click(window.player_panel.board, mine)
     assert window.status_text == "AI 获胜:你踩到地雷"
-    assert window.player_panel.board.button_at(mine).property("cellState") == "exploded"
+    assert window.player_panel.board.cell_state(mine) == "exploded"
     window._refresh()
     assert window.score_text == "比分  你 0 : 1 AI  平局 0"
 
@@ -140,7 +144,7 @@ def test_agent_respects_its_speed_limit_even_across_pauses(window: BattleWindow)
 
 
 def test_full_battle_against_an_idle_player_and_rematch(
-    window: BattleWindow, tmp_path: Path
+    window: BattleWindow, records: list[GameRecord]
 ) -> None:
     window.findChild(QComboBox, "battleLevel").setCurrentText("专家")
     begin(window)
@@ -148,10 +152,10 @@ def test_full_battle_against_an_idle_player_and_rematch(
     window.controller.pause()
     window.controller.start()
     wait_until(lambda: window.match.phase is BattlePhase.FINISHED)
-    wait_until(lambda: len(logs(tmp_path)) == 1)
-    record = logs(tmp_path)[0]
-    assert record["agent"]["name"] == "专家"
-    assert all(entry["side"] == "agent" for entry in record["actions"])
+    wait_until(lambda: len(records) == 1)
+    assert records[0].agent.name == "专家"
+    assert all(entry.side is Side.AGENT and entry.guess is not None for entry in records[0].actions)
+    verify_record(records[0])
     assert window.findChild(QPushButton, "battleStart").text() == "再来一局"
     assert window.findChild(QComboBox, "battleLevel").isEnabled()
 
@@ -169,19 +173,6 @@ def test_agent_failure_voids_the_battle(window: BattleWindow, monkeypatch) -> No
     assert window.score_text == "比分  你 0 : 0 AI  平局 0"
 
 
-def test_log_failure_is_reported_without_losing_the_result(
-    window: BattleWindow, monkeypatch
-) -> None:
-    def fail(record):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(window._log_store, "save", fail)
-    begin(window)
-    window.surrender()
-    assert "日志保存失败" in window.status_text
-    assert window.score_text == "比分  你 0 : 1 AI  平局 0"
-
-
 def test_settings_change_previews_a_new_board(window: BattleWindow) -> None:
     begin(window)
     window.surrender()
@@ -194,12 +185,12 @@ def test_settings_change_previews_a_new_board(window: BattleWindow) -> None:
     assert window.match.config.difficulty == EXPERT
 
 
-def test_closing_abandons_the_battle(window: BattleWindow, tmp_path: Path) -> None:
+def test_closing_abandons_the_battle(window: BattleWindow, records: list[GameRecord]) -> None:
     begin(window)
     window.close()
     assert window.match is None
     assert window.controller.state is AgentRunState.IDLE
-    assert logs(tmp_path) == []
+    assert records == []
 
 
 def test_main_window_opens_battles_and_pauses_its_own_game(application, tmp_path: Path) -> None:

@@ -1,3 +1,4 @@
+from cells import RIGHT, click
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
@@ -31,10 +32,9 @@ def test_left_click_starts_game_and_timer_tick_updates_display(application) -> N
         Difficulty(2, 2, 1),
         game_factory=lambda difficulty: MinesweeperGame(difficulty, seed=4),
     )
-    button = window.board.button_at(Position(0, 0))
     window.show()
 
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    click(window.board, Position(0, 0))
     window._tick_timer()
 
     assert window.game.status is GameStatus.ACTIVE
@@ -45,23 +45,23 @@ def test_left_click_starts_game_and_timer_tick_updates_display(application) -> N
 
 def test_right_click_toggles_flag_and_mine_counter(application) -> None:
     window = MainWindow()
-    button = window.board.button_at(Position(0, 0))
+    cell = Position(0, 0)
     window.show()
 
-    QTest.mouseClick(button, Qt.MouseButton.RightButton)
+    click(window.board, cell, RIGHT)
     assert window.mine_counter_text == "009"
-    assert button.text() == "⚑"
+    assert window.board.cell_state(cell) == "flagged"
 
-    QTest.mouseClick(button, Qt.MouseButton.RightButton)
+    click(window.board, cell, RIGHT)
     assert window.mine_counter_text == "010"
-    assert button.text() == ""
+    assert window.board.cell_state(cell) == "hidden"
     window.close()
 
 
 def test_reset_button_and_f2_restore_initial_state(application) -> None:
     window = MainWindow()
     window.show()
-    QTest.mouseClick(window.board.button_at(Position(0, 0)), Qt.MouseButton.RightButton)
+    click(window.board, Position(0, 0), RIGHT)
     window._tick_timer()
 
     reset_button = window.findChild(QPushButton, "resetButton")
@@ -70,7 +70,7 @@ def test_reset_button_and_f2_restore_initial_state(application) -> None:
     assert window.mine_counter_text == "010"
     assert window.time_counter_text == "000"
 
-    QTest.mouseClick(window.board.button_at(Position(0, 1)), Qt.MouseButton.RightButton)
+    click(window.board, Position(0, 1), RIGHT)
     QTest.keyClick(window, Qt.Key.Key_F2)
     application.processEvents()
     assert window.mine_counter_text == "010"
@@ -99,20 +99,20 @@ def test_switching_classic_difficulties_rebuilds_board(application) -> None:
 def test_win_and_loss_update_face_and_lock_board(application) -> None:
     win_window = MainWindow(Difficulty(1, 2, 1))
     win_window.show()
-    QTest.mouseClick(win_window.board.button_at(Position(0, 0)), Qt.MouseButton.LeftButton)
+    click(win_window.board, Position(0, 0))
     assert win_window.game.status is GameStatus.WON
     assert win_window.face_text == "😎"
-    assert not win_window.board.button_at(Position(0, 1)).isEnabled()
+    assert not win_window.board.accepts_input
     win_window.close()
 
     loss_window = MainWindow(Difficulty(2, 2, 1))
     loss_window.show()
-    QTest.mouseClick(loss_window.board.button_at(Position(0, 0)), Qt.MouseButton.LeftButton)
+    click(loss_window.board, Position(0, 0))
     mine = next(iter(loss_window.game._mine_positions))
-    QTest.mouseClick(loss_window.board.button_at(mine), Qt.MouseButton.LeftButton)
+    click(loss_window.board, mine)
     assert loss_window.game.status is GameStatus.LOST
     assert loss_window.face_text == "😵"
-    assert loss_window.board.button_at(mine).property("cellState") == "exploded"
+    assert loss_window.board.cell_state(mine) == "exploded"
     loss_window.close()
 
 
@@ -124,16 +124,15 @@ def test_all_classic_difficulties_can_be_completed_through_ui(application) -> No
         )
         window.show()
         first = Position(difficulty.rows // 2, difficulty.columns // 2)
-        QTest.mouseClick(window.board.button_at(first), Qt.MouseButton.LeftButton)
+        click(window.board, first)
 
         for row in range(difficulty.rows):
             for column in range(difficulty.columns):
                 position = Position(row, column)
                 if position in window.game._mine_positions:
                     continue
-                button = window.board.button_at(position)
-                if button.isEnabled() and button.property("cellState") == "hidden":
-                    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                if window.board.cell_state(position) == "hidden":
+                    click(window.board, position)
 
         assert window.game.status is GameStatus.WON
         assert window.face_text == "😎"
@@ -164,11 +163,11 @@ def test_right_clicking_a_number_opens_neighbors_only_when_flags_match(applicati
         and len(hidden(around)) > cell.adjacent_mines
     )
     before = game.public_state()
-    QTest.mouseClick(window.board.button_at(number), Qt.MouseButton.RightButton)
+    click(window.board, number, RIGHT)
     assert game.public_state() == before
 
     for mine in mines:
-        QTest.mouseClick(window.board.button_at(mine), Qt.MouseButton.RightButton)
-    QTest.mouseClick(window.board.button_at(number), Qt.MouseButton.RightButton)
+        click(window.board, mine, RIGHT)
+    click(window.board, number, RIGHT)
     assert hidden(neighbors(number)) == []
     assert game.status is not GameStatus.LOST

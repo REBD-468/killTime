@@ -159,6 +159,7 @@ class AgentController(QObject):
         self._agent: MinesweeperAgent | None = None
         self._state = AgentRunState.IDLE
         self._message = ""
+        self._current_decision: AgentDecision | None = None
         self._action_count = 0
         self._rejections: list[RejectedDecision] = []
         self._consecutive_rejections = 0
@@ -180,6 +181,16 @@ class AgentController(QObject):
     def message(self) -> str:
         """Explain a failed run or one that needs a guess; empty otherwise."""
         return self._message
+
+    @property
+    def agent(self) -> MinesweeperAgent | None:
+        """The agent of the current run, if one has started."""
+        return self._agent
+
+    @property
+    def current_decision(self) -> AgentDecision | None:
+        """The decision behind the action being applied, for use inside ``apply_action``."""
+        return self._current_decision
 
     @property
     def action_count(self) -> int:
@@ -285,7 +296,9 @@ class AgentController(QObject):
         if reason is not None:
             self._reject(action, reason)
             return
+        self._current_decision = decision
         result = self._apply_action(action)
+        self._current_decision = None
         if not result.accepted:
             self._reject(action, result.reason or "rejected")
             return

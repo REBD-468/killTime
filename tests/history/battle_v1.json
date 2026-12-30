@@ -1,0 +1,387 @@
+{
+  "actions": [
+    {
+      "column": 1,
+      "elapsed": 0.25,
+      "row": 2,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 1,
+      "elapsed": 0.5,
+      "row": 2,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 0.75,
+      "row": 1,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 1.0,
+      "row": 1,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 3,
+      "elapsed": 1.25,
+      "row": 1,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 3,
+      "elapsed": 1.5,
+      "row": 1,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 4,
+      "elapsed": 1.75,
+      "row": 0,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 4,
+      "elapsed": 2.0,
+      "row": 0,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 5,
+      "elapsed": 2.25,
+      "row": 0,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 5,
+      "elapsed": 2.5,
+      "row": 0,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 4,
+      "elapsed": 2.75,
+      "row": 1,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 4,
+      "elapsed": 3.0,
+      "row": 1,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 5,
+      "elapsed": 3.25,
+      "row": 1,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 5,
+      "elapsed": 3.5,
+      "row": 1,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 3,
+      "elapsed": 3.75,
+      "row": 2,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 3,
+      "elapsed": 4.0,
+      "row": 2,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 4.25,
+      "row": 3,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 4.5,
+      "row": 3,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 4.75,
+      "row": 4,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 5.0,
+      "row": 4,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 5.25,
+      "row": 5,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 0,
+      "elapsed": 5.5,
+      "row": 5,
+      "side": "player",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 3,
+      "elapsed": 5.75,
+      "row": 0,
+      "side": "agent",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 3,
+      "elapsed": 6.0,
+      "row": 0,
+      "side": "player",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 4,
+      "elapsed": 6.25,
+      "row": 2,
+      "side": "agent",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 4,
+      "elapsed": 6.5,
+      "row": 2,
+      "side": "player",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 5,
+      "elapsed": 6.75,
+      "row": 2,
+      "side": "agent",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 5,
+      "elapsed": 7.0,
+      "row": 2,
+      "side": "player",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 1,
+      "elapsed": 7.25,
+      "row": 3,
+      "side": "agent",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 1,
+      "elapsed": 7.5,
+      "row": 3,
+      "side": "player",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 0,
+      "elapsed": 7.75,
+      "row": 6,
+      "side": "agent",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 0,
+      "elapsed": 8.0,
+      "row": 6,
+      "side": "player",
+      "status": "active",
+      "type": "flag"
+    },
+    {
+      "column": 6,
+      "elapsed": 8.25,
+      "row": 3,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 7,
+      "elapsed": 8.75,
+      "row": 2,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 7,
+      "elapsed": 9.25,
+      "row": 3,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 8,
+      "elapsed": 9.75,
+      "row": 2,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 6,
+      "elapsed": 10.25,
+      "row": 0,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 6,
+      "elapsed": 10.75,
+      "row": 5,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 6,
+      "elapsed": 11.25,
+      "row": 6,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 7,
+      "elapsed": 11.75,
+      "row": 7,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 6,
+      "elapsed": 12.25,
+      "row": 8,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 7,
+      "elapsed": 12.75,
+      "row": 8,
+      "side": "agent",
+      "status": "active",
+      "type": "reveal"
+    },
+    {
+      "column": 8,
+      "elapsed": 13.25,
+      "row": 8,
+      "side": "agent",
+      "status": "won",
+      "type": "reveal"
+    }
+  ],
+  "agent": {
+    "actions_per_second": 2.0,
+    "name": "专家",
+    "think_seconds": 1.0
+  },
+  "board": {
+    "columns": 9,
+    "mines": 10,
+    "name": "beginner",
+    "rows": 9,
+    "seed": 20261229,
+    "start": [
+      4,
+      4
+    ]
+  },
+  "game_version": "0.1.0",
+  "mode": "battle",
+  "result": {
+    "reason": "completed",
+    "sides": {
+      "agent": {
+        "actions": 27,
+        "elapsed": 13.25,
+        "progress": 1.0,
+        "status": "won"
+      },
+      "player": {
+        "actions": 16,
+        "elapsed": 13.25,
+        "progress": 0.690141,
+        "status": "active"
+      }
+    },
+    "winner": "agent"
+  },
+  "rules_version": 1,
+  "schema_version": 1,
+  "started_at": "2026-12-30T04:01:37.078110+00:00"
+}

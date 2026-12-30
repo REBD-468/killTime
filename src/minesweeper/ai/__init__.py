@@ -1,6 +1,7 @@
 """Qt-free public interface for Minesweeper agents."""
 
 from minesweeper.ai.interface import (
+    AI_VERSION,
     AgentDecision,
     CancellationToken,
     GameInfo,
@@ -15,6 +16,7 @@ from minesweeper.ai.validation import validate_action
 from minesweeper.core import Action, ActionType, PublicGameState
 
 __all__ = [
+    "AI_VERSION",
     "Action",
     "ActionType",
     "AgentDecision",

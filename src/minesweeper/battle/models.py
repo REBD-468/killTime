@@ -66,9 +66,13 @@ class BattleResult:
 
 @dataclass(frozen=True, slots=True)
 class RecordedAction:
-    """An accepted action, timed in seconds since the start without pauses."""
+    """An accepted action, timed in seconds since the start without pauses.
+
+    ``guess`` tells whether an agent took a risk; it is ``None`` for the player.
+    """
 
     side: Side
     action: Action
     elapsed: float
     status_after: GameStatus
+    guess: bool | None = None
